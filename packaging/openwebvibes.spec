@@ -1,6 +1,6 @@
 Name:           openwebvibes
 Version:        %{?_version}%{!?_version:1.2.0}
-Release:        %{?_release}%{!?_release:6}
+Release:        %{?_release}%{!?_release:7}
 Summary:        Open Web Vibes: the Open WebUI fork with the context gate
 License:        MIT
 Source0:        openwebvibes.tar.gz

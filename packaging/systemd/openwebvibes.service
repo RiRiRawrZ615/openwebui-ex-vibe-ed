@@ -1,9 +1,15 @@
 [Unit]
 Description=Open Web Vibes (Open WebUI fork) with the context gate
-After=network-online.target
+After=network.target
 
 [Service]
 Type=simple
+# OWV-OFFLINE-FIRST
+Environment=OFFLINE_MODE=true
+Environment=HF_HUB_OFFLINE=1
+Environment=TRANSFORMERS_OFFLINE=1
+Environment=RAG_EMBEDDING_MODEL_AUTO_UPDATE=False
+Environment=RAG_RERANKING_MODEL_AUTO_UPDATE=False
 # The launcher re-execs inside tmux, so the service supervises the outer process and tmux keeps the
 # session. Running the launcher directly from a shell is the other supported path; the package does
 # not run the fork as root.

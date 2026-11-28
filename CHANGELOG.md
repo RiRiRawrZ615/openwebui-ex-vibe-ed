@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- Fork section. Entries below this marker describe upstream Open WebUI, not this build. -->
 
+
+## [1.2.0-rc7] - 2026-11-28
+
+Auth-disabled deployments can log in again, and the launcher is offline-first at the process
+boundary instead of relying on packaged defaults.
+
+### Fixed
+
+- **Login on a `WEBUI_AUTH=False` box.** `get_current_user` had no tokenless path, so every
+  request from the UI was 401 and the SPA fell through to the signin page. It now resolves
+  the deployment admin when auth is off, and `get_session_user` mints a real session token
+  for that case exactly as signin does, because the response model requires a token string.
+  Guarded by `WEBUI_AUTH`, so a deployment with real authentication is untouched.
+- **Offline-first enforcement.** The uvicorn env block now sets `OFFLINE_MODE`, `HF_HUB_OFFLINE`,
+  `TRANSFORMERS_OFFLINE` and disables the RAG embed/rerank auto-updaters, so a packaged
+  install cannot stall on the huggingface.co revision check with no ISP.
+- **Systemd units** declare the same environment and order after `network.target` rather than
+  `network-online.target`, which waits for connectivity and can hold an offline boot.
+
 ## [1.2.0-rc6] - 2026-11-28
 
 Context is now billion-context's job. The fork's own per-turn eviction is retired, not tuned.

@@ -195,6 +195,17 @@ async def get_session_user(
         token = request.cookies.get('token')
     if token is None and getattr(request.state, 'token', None):
         token = request.state.token.credentials
+    # OWV-AUTH-OFF: with auth disabled there is no cookie yet, so mint a real session
+    # token for the resolved user exactly as signin does. The response model requires a
+    # token string and the SPA stores it; a tokenless response 500s instead of signing in.
+    if token is None and not WEBUI_AUTH:
+        _owv_auth = await Auths.get_auth_by_id(user.id, db=db)
+        if _owv_auth is not None:
+            token = create_token(
+                data={'id': user.id, 'typ': 'session', 'session_stamp': _owv_auth.session_stamp},
+                expires_delta=parse_duration(await Config.get('auth.jwt_expiry')),
+            )
+
     data = decode_token(token) if token else None
 
     expires_at = None

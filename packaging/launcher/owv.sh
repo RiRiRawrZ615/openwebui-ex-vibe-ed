@@ -1035,11 +1035,20 @@ if [[ "$OWV_START_WEBUI" == "1" ]]; then
 
     # open_webui resolves only inside the fork's backend dir. The earlier version ran uvicorn from
     # the launcher directory with system python, and the import failed. Run from the fork itself.
+    # OWV-OFFLINE-FIRST. Without OFFLINE_MODE the Open WebUI lifespan stalls on
+    # huggingface.co (embedding-model revision check) before uvicorn binds, which is the
+    # spinning circle on a dead ISP. The MiniLM model is already in the HF cache, so the
+    # lookup is pure waste. Measured: ~140s unpatched vs ~10s patched.
     ( cd "$FORK_BACKEND"
       setsid env DATA_DIR="$DATA_DIR" PORT="$WEBUI_PORT" WEBUI_AUTH="$WEBUI_AUTH" \
           WEBUI_SECRET_KEY="$WEBUI_SECRET_KEY" ENABLE_OPENAI_API=True ENABLE_OLLAMA_API=False \
           ENABLE_TOOL_SERVERS=True ENABLE_KB_EXEC=True ENABLE_CODE_INTERPRETER=True ENABLE_CODE_EXECUTION=True \
           ENABLE_VERSION_UPDATE_CHECK=False \
+          OFFLINE_MODE="${OFFLINE_MODE:-True}" \
+          HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}" \
+          TRANSFORMERS_OFFLINE="${TRANSFORMERS_OFFLINE:-1}" \
+          RAG_EMBEDDING_MODEL_AUTO_UPDATE="${RAG_EMBEDDING_MODEL_AUTO_UPDATE:-False}" \
+          RAG_RERANKING_MODEL_AUTO_UPDATE="${RAG_RERANKING_MODEL_AUTO_UPDATE:-False}" \
           CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS="${CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS:--1}" \
           OPENAI_API_BASE_URL="$OPENAI_API_BASE_URL" OPENAI_API_KEY="${OPENAI_API_KEY:-owv-local-key}" \
           FRONTEND_BUILD_DIR="$FORK_DIR/build" \

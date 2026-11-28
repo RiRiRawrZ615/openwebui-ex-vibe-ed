@@ -29,6 +29,7 @@ from open_webui.env import (
     REDIS_KEY_PREFIX,
     STATIC_DIR,
     TRUSTED_SIGNATURE_KEY,
+    WEBUI_AUTH,
     WEBUI_AUTH_TRUSTED_EMAIL_HEADER,
     WEBUI_SECRET_KEY,
     pk,
@@ -403,7 +404,19 @@ async def get_current_user(
         token = request.state.token.credentials
 
     if token is None:
+        # OWV-AUTH-OFF tokenless fallback
+        if not WEBUI_AUTH:
+            user = await Users.get_super_admin_user()
+            if user is None:
+                user = await Users.get_first_user()
+            if user is not None:
+                request.state.user = user
+                request.state.auth_type = 'jwt'
+                request.state.claims = {'id': user.id, 'typ': 'session'}
+                log.warning('OWV-AUTH-OFF tokenless request as %s', user.email)
+                return user
         raise HTTPException(status_code=401, detail='Not authenticated')
+
 
     # auth by api key
     if token.startswith('sk-'):
