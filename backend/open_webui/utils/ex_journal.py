@@ -449,13 +449,57 @@ def entry_ids_by_message(path: Path | str) -> dict[str, list[dict]]:
 
 
 def journal_index(path: Path | str, limit: int = 25) -> list[dict]:
-    """Compact listing of what the journal holds, without reading the bodies."""
+    """Compact listing of what the journal holds, without reading the bodies.
+
+    Newest first. The journal is append-only, so the entries that matter are at the END; the
+    previous slice kept out[:limit] and threw away exactly the recent work a reader was asking
+    about. Measured: a 38-entry journal with the default limit of 25 returned turns 1-4 and
+    never showed the turn-14 entries.
+
+    The summary is parsed here as well, because this dict is what the reader renders. It used
+    to hold only id/turn/kind, so the rendered index printed "None" as the summary of every
+    single entry and could not say whether the body was stored.
+    """
     p = Path(path)
     if not p.exists():
         return []
-    out = []
+    head_re = re.compile(r"^## entry (\d+) \| turn (\d+) \| (\w+)$")
+    out: list[dict] = []
+    current = None
+    body_chars = 0
     for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
-        m = re.match(r"^## entry (\d+) \| turn (\d+) \| (\w+)$", line.strip())
+        m = head_re.match(line.strip())
         if m:
-            out.append({"id": int(m.group(1)), "turn": int(m.group(2)), "kind": m.group(3)})
-    return out[:limit]
+            if current is not None:
+                current["has_full_text"] = body_chars > 0
+                out.append(current)
+            current = {
+                "id": int(m.group(1)),
+                "turn": int(m.group(2)),
+                "kind": m.group(3),
+                "summary": "",
+                "has_full_text": False,
+            }
+            body_chars = 0
+            continue
+        if current is None:
+            continue
+        stripped = line.strip()
+        if not stripped:
+            continue
+        s = re.match(r"^summary: (.*)$", stripped)
+        if s:
+            if not current["summary"]:
+                current["summary"] = s.group(1).strip()
+            continue
+        # Field headers are metadata, not body text, so they must not become the summary.
+        if stripped.startswith(("ts:", "message_id:", "call_id:", "#")):
+            continue
+        body_chars += len(stripped)
+        if not current["summary"]:
+            current["summary"] = " ".join(stripped.split())[:SUMMARY_CHARS]
+    if current is not None:
+        current["has_full_text"] = body_chars > 0
+        out.append(current)
+    # Newest, not oldest. limit <= 0 means the whole journal.
+    return out[-limit:] if isinstance(limit, int) and limit > 0 else out

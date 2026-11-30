@@ -140,10 +140,13 @@ class Tools:
         if not entries:
             return f"journal for {chat} is empty"
         lines = [f"journal: {chat}"]
+        if len(entries) >= limit:
+            lines.append(f"(showing the {len(entries)} newest entries; raise limit, or use read(entry=N) for one)")
         for e in entries:
             stored = "full text stored" if e.get("has_full_text") else "summary only"
+            summary = e.get("summary") or "(no summary)"
             lines.append(
-                f"entry {e.get('id')} | turn {e.get('turn')} | {e.get('kind')} | {stored} | {e.get('summary')}"
+                f"entry {e.get('id')} | turn {e.get('turn')} | {e.get('kind')} | {stored} | {summary}"
             )
         return "\n".join(lines)
 
