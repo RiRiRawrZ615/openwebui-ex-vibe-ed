@@ -77,6 +77,24 @@ NEVER_REFUSE_TOOLS = frozenset({
 
 # A prior call that returned empty or an error is not evidence of a loop. It is a failed read,
 # and retrying it is the only way forward, so those attempts are not counted.
+# Results the tool-output cap rewrote. A capped body is a head-and-tail slice plus a notice, so
+# two different results of the same size can trim to identical bytes. Counted as "returned
+# content" by the old guard, which made the cap itself look like a loop.
+TRIMMED_RESULT_MARKERS = (
+    '[... truncated:',
+    '[truncated:',
+    '[...truncated',
+    'omitted from the middle',
+    'omitted from middle',
+    'characters omitted',
+    'full output saved to',
+    'spilled to',
+)
+
+# Reads are idempotent and refusing them blocks real work. They stay visible in the scan report,
+# but being a read is no longer by itself grounds to refuse a call.
+READ_ONLY_REFUSABLE = False
+
 EMPTY_RESULT_MARKERS = (
     'nothing cached', 'unable to fetch', 'no journal', 'journal not created', '[memory error]', 'ref is empty', 'cannot read', 'not found', 'is empty',
 )
@@ -165,30 +183,91 @@ def repeat_index(output_items: list[dict]) -> dict:
     return counts
 
 
-def _fruitful_count(output_items, sig):
-    """Prior identical calls that returned content, not an empty result or an error.
+def _result_text(item):
+    """Flatten a function_call_output's payload to plain text."""
+    text = item.get("output")
+    if isinstance(text, list):
+        text = chr(32).join(
+            str(p.get("text", "")) if isinstance(p, dict) else str(p) for p in text
+        )
+    return str(text or "")
 
-    The guard stops a model spinning on a call that keeps returning the same thing. A call
-    that returned nothing did not return the same thing, it failed, and refusing the retry
-    removes the only action that could recover. Counting only attempts that came back with
-    content keeps a dead source retryable while a live one still cannot be looped.
+
+def _is_trimmed_result(text: str) -> bool:
+    """Whether a result body was rewritten by the tool-output cap.
+
+    This is the reason the old counter was wrong. cap_tool_output in ex_toolcap.py rewrites an
+    oversized body to a head-and-tail slice with a TRUNCATED notice in the middle, and it is
+    applied to EVERY fresh tool result, not just repeated ones. So each of N identical calls
+    came back looking "fruitful" with a byte-identical trimmed body, and the guard counted a
+    signature as repeated purely because the cap had rewritten it the same way each time.
     """
-    count = 0
-    pending = None
+    if not text:
+        return False
+    low = text.lower()
+    return any(m in low for m in TRIMMED_RESULT_MARKERS)
+
+
+def _pair_calls_with_results(output_items):
+    """Pair each function_call with the result that answered it, by call_id when present.
+
+    Falls back to the most recent unpaired call when an id is missing, which is what the old
+    sequential `pending` scan did. Returns a list of (signature, result_text, call_id).
+    """
+    by_call_id = {}
+    order = []
+    last_unpaired = None
     for item in output_items:
         if not isinstance(item, dict):
             continue
-        if item.get("type") == "function_call":
-            pending = call_signature(item.get("name", ""), item.get("arguments", ""))
-        elif item.get("type") == "function_call_output" and pending == sig:
-            text = item.get("output")
-            if isinstance(text, list):
-                text = chr(32).join(str(p.get("text", "")) if isinstance(p, dict) else str(p) for p in text)
-            low = str(text or "").lower()
-            if low.strip() and not any(m in low for m in EMPTY_RESULT_MARKERS):
-                count += 1
-            pending = None
+        kind = item.get("type")
+        if kind == "function_call":
+            sig = call_signature(item.get("name", ""), item.get("arguments", ""))
+            call_id = item.get("call_id") or item.get("id")
+            entry = {"sig": sig, "text": None, "call_id": call_id}
+            order.append(entry)
+            last_unpaired = entry
+            if call_id:
+                by_call_id[call_id] = entry
+        elif kind == "function_call_output":
+            call_id = item.get("call_id") or item.get("id")
+            entry = by_call_id.get(call_id) if call_id else None
+            if entry is None:
+                entry = last_unpaired
+            if entry is not None and entry["text"] is None:
+                entry["text"] = _result_text(item)
+            last_unpaired = None
+    return order
+
+
+def _fruitful_count(output_items, sig):
+    """Prior identical calls whose result was genuine evidence of having done the work.
+
+    The guard exists to stop a model spinning on a call that keeps returning the same thing.
+    Counting has to be a judgement about the RESULT, not about whether a result exists, and it
+    has to be a judgement about a call that actually executed.
+
+    Three things are explicitly not evidence of a loop, and the old version counted all three:
+    a result the output cap rewrote (byte-identical every time, by construction), a call that
+    was refused before it ran, and a call that failed.
+    """
+    count = 0
+    for entry in _pair_calls_with_results(output_items):
+        if entry["sig"] != sig:
+            continue
+        text = entry["text"]
+        if text is None:
+            continue
+        low = text.lower()
+        if not low.strip():
+            continue
+        if any(m in low for m in EMPTY_RESULT_MARKERS):
+            continue
+        if _is_trimmed_result(text):
+            continue
+        count += 1
     return count
+
 
 def would_repeat(output_items: list[dict], name: str, arguments: Any,
                  threshold: int = REFUSE_ON_OCCURRENCE) -> bool:
@@ -202,19 +281,49 @@ def would_repeat(output_items: list[dict], name: str, arguments: Any,
         return False
     if name in NEVER_REFUSE_TOOLS:
         return False
-    sig = call_signature(name, arguments)
-    limit = READ_ONLY_REFUSE_ON_OCCURRENCE if name in READ_ONLY_TOOLS else threshold
-    return _fruitful_count(output_items, sig) + 1 >= limit
+    if name in READ_ONLY_TOOLS:
+        # Reads are idempotent. Repeating one is how a model re-checks state after a write or
+        # after its own answer was trimmed, which is real work. They are reportable, not
+        # refusable, unless the caller opts into a stricter bar.
+        if not READ_ONLY_REFUSABLE:
+            return False
+        limit = READ_ONLY_REFUSE_ON_OCCURRENCE
+    else:
+        limit = threshold
+    if limit <= 0:
+        return False
+    return _fruitful_count(output_items, sig=call_signature(name, arguments)) + 1 >= limit
 
 
 def refused_call_note(name: str) -> str:
-    """What the model is told instead of a result. Deterministic, so it cannot drift."""
+    """What the model is told instead of a result. Deterministic, so it cannot drift.
+
+    The wording used to claim the earlier calls "returned nothing new". That was not what was
+    measured: the guard only counts results that came back with content, so the earlier calls
+    returned content, and telling the model otherwise was a false statement it had no way to
+    check. Say what actually happened instead.
+    """
     return (
-        f"[loop guard] This exact call to {name} has already run twice and returned nothing "
-        f"new. It was not executed. You do not have to call a tool again to close this turn: "
-        f"change the arguments, choose a different tool, answer in plain text, or state what "
-        f"is blocked and end the turn."
+        f"[loop guard] This call to {name} was not executed: the same call with the same "
+        f"arguments already returned the same content more than once this turn, so running it "
+        f"again cannot produce anything new. You do not have to close the turn with a tool "
+        f"call. If the result was cut short, say which part is missing and ask for it. "
+        f"Otherwise change the arguments, choose a different tool, answer in plain text, or "
+        f"state what is blocked and end the turn."
     )
+
+
+def _refusal_eligible(name: str) -> bool:
+    """Whether the guard is willing to act on a repeat of this tool at all.
+
+    One rule, used by both the refusal path and the report path, so the two cannot disagree.
+    """
+    name = str(name or "").strip()
+    if name in NEVER_REFUSE_TOOLS:
+        return False
+    if name in READ_ONLY_TOOLS and not READ_ONLY_REFUSABLE:
+        return False
+    return True
 
 
 def scan(output_items: list[dict], *, repeat_threshold: int = DEFAULT_REPEAT_THRESHOLD,
@@ -225,6 +334,8 @@ def scan(output_items: list[dict], *, repeat_threshold: int = DEFAULT_REPEAT_THR
     suggested action. No side effects.
     """
     calls: dict[str, int] = {}
+    call_names: dict[str, str] = {}
+    active_call_sig = ""
     outputs: dict[str, int] = {}
     reasoning: list[str] = []
     malformed = 0
@@ -245,6 +356,8 @@ def scan(output_items: list[dict], *, repeat_threshold: int = DEFAULT_REPEAT_THR
                 malformed += 1
             sig = call_signature(item.get("name", ""), item.get("arguments", ""))
             calls[sig] = calls.get(sig, 0) + 1
+            call_names.setdefault(sig, str(item.get("name", "")).strip())
+            active_call_sig = sig
             calls_since += 1
 
         elif item_type == "function_call_output":
@@ -252,9 +365,24 @@ def scan(output_items: list[dict], *, repeat_threshold: int = DEFAULT_REPEAT_THR
             for part in item.get("output") or []:
                 if isinstance(part, dict) and part.get("type") == "input_text":
                     text += str(part.get("text", ""))
+            item_name = call_names.get(active_call_sig, "")
             if text.strip():
-                sig = output_signature(text)
-                outputs[sig] = outputs.get(sig, 0) + 1
+                # A body the output cap rewrote is not a signal. cap_tool_output slices every
+                # oversized result the same way and stamps the same TRUNCATED notice, so two
+                # unrelated large results can hash identically and a repeated trimmed read
+                # looks like a stalled loop when nothing has stalled.
+                #
+                # An idempotent read is not a signal either: the same query against unchanged
+                # state returns the same bytes by definition, and that is the read working, not
+                # the model spinning. Only results from calls the guard would refuse count.
+                low_text = text.lower()
+                if (
+                    not _is_trimmed_result(text)
+                    and not any(m in low_text for m in EMPTY_RESULT_MARKERS)
+                    and _refusal_eligible(str(item_name))
+                ):
+                    sig = output_signature(text)
+                    outputs[sig] = outputs.get(sig, 0) + 1
             else:
                 # A call whose result comes back blank is its own signal. Note this
                 # must not fall back to the arguments as the "body", because a call
@@ -302,9 +430,19 @@ def scan(output_items: list[dict], *, repeat_threshold: int = DEFAULT_REPEAT_THR
         reason = f"{empty_calls} tool calls returned a blank result"
         action = "refuse_next_call"
     elif repeated_call >= repeat_threshold:
-        verdict = "loop"
-        reason = f"identical tool call repeated {repeated_call} times"
-        action = "inject_note"
+        # Only the repeats the guard is actually willing to act on count here. A read that is
+        # exempt from refusal must not be called a loop either, or the model still gets steered
+        # away from a legitimate re-read; it used to be refused outright.
+        worst_sig = max(calls, key=lambda k: calls[k])
+        # Require real evidence: the same rule would_repeat applies. Repeating a call whose
+        # every result was trimmed or failed is not a duplicate output, and calling it a loop
+        # while the refusal path allows it would make the report contradict the behaviour.
+        if _refusal_eligible(call_names.get(worst_sig, "")) and _fruitful_count(
+            output_items, worst_sig
+        ) + 1 >= REFUSE_ON_OCCURRENCE:
+            verdict = "loop"
+            reason = f"identical tool call repeated {repeated_call} times"
+            action = "inject_note"
     elif stalled >= 2:
         verdict = "loop"
         reason = (
@@ -526,7 +664,12 @@ def pairing_safe_insert_index(messages: list[dict]) -> int:
 # Two independent stops, because either one alone has a blind spot:
 #   - a token budget, which catches steady drift that never repeats exactly
 #   - a repetition count on reasoning openings, which catches the loop early and cheaply
-DEFAULT_MAX_OUTPUT_TOKENS = 120000
+# No output ceiling. This guard used to stop a turn at 120000 generated tokens, which killed
+# real agentic coding runs mid-task (one measured stop: 124130 tokens, 65 tool iterations).
+# Compression is bili's job and the context gate already bounds input, so an arbitrary cap on
+# how much work a turn may do is wrong here. Kept as a constant so it can be set again, but the
+# default is unlimited and 0 means unlimited.
+DEFAULT_MAX_OUTPUT_TOKENS = 0
 DEFAULT_REASONING_REPEATS = 3
 _REASONING_OPEN = 120
 
@@ -548,11 +691,15 @@ def runaway_stop(
     """Whether this turn must stop. Never raises: a guard that can throw is worse than none."""
     settings = settings or {}
     try:
-        budget = int(settings.get("maxOutputTokens") or DEFAULT_MAX_OUTPUT_TOKENS)
+        _b = settings.get("maxOutputTokens")
+        budget = DEFAULT_MAX_OUTPUT_TOKENS if _b is None else int(_b)
     except (TypeError, ValueError):
         budget = DEFAULT_MAX_OUTPUT_TOKENS
     try:
-        repeats = int(settings.get("reasoningRepeats") or DEFAULT_REASONING_REPEATS)
+        _r = settings.get("reasoningRepeats")
+        # `or` treated 0 as "unset" and fell back to 3, so switching the repeat stop off did
+        # nothing. An explicit 0 has to mean 0.
+        repeats = DEFAULT_REASONING_REPEATS if _r is None else int(_r)
     except (TypeError, ValueError):
         repeats = DEFAULT_REASONING_REPEATS
 
@@ -562,6 +709,8 @@ def runaway_stop(
     except (TypeError, ValueError):
         spent = 0
 
+    # budget <= 0 means no ceiling at all. The old code required budget > 0 to fire, so 0 was
+    # already "off" downstream, but the DEFAULT was 120000, so it always fired eventually.
     if budget > 0 and spent > budget:
         return {
             "stop": True,

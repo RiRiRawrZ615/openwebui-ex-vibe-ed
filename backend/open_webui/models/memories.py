@@ -186,6 +186,19 @@ class MemoriesTable:
                         select(Memory).filter_by(user_id=user_id, content=content, type=memory_type, path=path)
                     )
                     existing = result.scalars().first()
+                    if not existing and content:
+                        # Same fact re-added under a different path. The 2026-11-30 chat wrote one
+                        # V620 correction into four paths and every write "succeeded", so the model
+                        # then re-read all four. Compare normalised content across the user's
+                        # memories of this type so a re-add is skipped instead of duplicated.
+                        _norm = ' '.join(content.lower().split())
+                        result = await db.execute(
+                            select(Memory).filter_by(user_id=user_id, type=memory_type)
+                        )
+                        for candidate in result.scalars().all():
+                            if ' '.join((candidate.content or '').lower().split()) == _norm:
+                                existing = candidate
+                                break
                     if existing:
                         results.append(
                             {
@@ -216,9 +229,15 @@ class MemoriesTable:
                 elif action == 'replace':
                     memory_id = operation.get('id')
                     content = operation.get('content', '').strip()
-                    memory = await db.get(Memory, memory_id)
+                    memory = await db.get(Memory, memory_id) if memory_id else None
                     if not memory or memory.user_id != user_id:
-                        raise ValueError(f'Memory not found: {memory_id}')
+                        # A stale id used to raise, which aborted the whole batch and failed the
+                        # tool call, so the model retried the dead id. Report it and continue.
+                        results.append({
+                            'action': action, 'status': 'failed', 'id': memory_id,
+                            'reason': 'memory not found (stale or wrong id); use add instead',
+                        })
+                        continue
 
                     memory.content = content
                     if operation.get('type') is not None:
@@ -235,9 +254,13 @@ class MemoriesTable:
 
                 elif action == 'move':
                     memory_id = operation.get('id')
-                    memory = await db.get(Memory, memory_id)
+                    memory = await db.get(Memory, memory_id) if memory_id else None
                     if not memory or memory.user_id != user_id:
-                        raise ValueError(f'Memory not found: {memory_id}')
+                        results.append({
+                            'action': action, 'status': 'failed', 'id': memory_id,
+                            'reason': 'memory not found (stale or wrong id)',
+                        })
+                        continue
 
                     memory.path = operation.get('path')
                     if operation.get('meta') is not None:
@@ -250,9 +273,15 @@ class MemoriesTable:
 
                 elif action == 'remove':
                     memory_id = operation.get('id')
-                    memory = await db.get(Memory, memory_id)
+                    memory = await db.get(Memory, memory_id) if memory_id else None
                     if not memory or memory.user_id != user_id:
-                        raise ValueError(f'Memory not found: {memory_id}')
+                        # Deleting an already-deleted memory is a no-op, not an error. The model
+                        # retried this case in the 2026-11-30 chat.
+                        results.append({
+                            'action': action, 'status': 'noop', 'id': memory_id,
+                            'reason': 'already absent',
+                        })
+                        continue
 
                     await db.delete(memory)
                     results.append({'action': action, 'status': 'deleted', 'id': memory_id})

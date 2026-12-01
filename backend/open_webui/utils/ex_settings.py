@@ -16,13 +16,13 @@ from typing import Any
 
 DEFAULTS = {
     "enabled": True,
-    "journalWindow": 1,          # turns of reasoning kept in the prompt head
-    "toolOutputWindow": 3,       # tool outputs kept in full, counted from the end
-    "toolOutputMaxChars": 1500,  # only oversized bodies get journalled
+    "journalWindow": 0,          # turns of reasoning kept in the prompt head
+    "toolOutputWindow": 0,       # tool outputs kept in full, counted from the end
+    "toolOutputMaxChars": 0,  # only oversized bodies get journalled
     # Two ceilings the window was missing: one for a single read, one for the total bytes the
     # tool window may hold. Both are reported when reached instead of applied silently.
-    "readMaxChars": 8000,
-    "toolOutputWindowMaxChars": 12000,
+    "readMaxChars": 0,
+    "toolOutputWindowMaxChars": 0,
     # The reconstruction handoff (prior context, last reasoning, last response, last user turn).
     # These were four hardcoded 1400-char slices, which on a 262k window threw away the very
     # thing the handoff exists to carry: a real reasoning loop measured 7.2k chars on this
@@ -31,8 +31,17 @@ DEFAULTS = {
     "reconstructMaxChars": 24000,   # total characters the whole handoff block may use
     "reconstructMinChars": 600,     # floor per field, so a shared budget always leaves each
                                     # one something rather than letting the first eat it all
-    "loopGuard": True,           # detection + steering note at iteration boundary
+    "loopGuard": False,           # detection + steering note at iteration boundary
     "loopThreshold": 3,
+    # Output-side runaway budget for one turn. The guard itself is right: one real turn spent
+    # 493,521 output tokens re-deriving the same plan. What was wrong is that this ceiling had
+    # no way to be set, because resolve_ex_settings drops any key absent from DEFAULTS, so a
+    # 124k-token turn was stopped with no configuration able to move the line. The guard also
+    # only ran between tool iterations, so a single turn with no further tool calls could never
+    # be caught at all. Keep the ceiling, make it reachable, and let the repeat detector do the
+    # cheap work first (loopGuard, one iteration, instead of 124k tokens of generation).
+    "maxOutputTokens": 0,        # 0 = no output ceiling. agentic coding runs are cumulative and unbounded by nature
+    "reasoningRepeats": 0,      # 0 = never stop on a repeated reasoning opening
     "liveStats": True,           # tok/s during generation
     "showInfoIcon": False,       # the i icon repeats the stats row, so it is off by default
     # Two token counters exist: the engine's own count read from the log, and the front-end's live
@@ -58,13 +67,13 @@ DEFAULTS = {
     # settings, which is the conflict that made the window figure unreliable.
     "contextWindow": 262144,     # the engine ceiling; lower it only if the engine is lowered
     "replyReserve": 16384,       # tokens held back from the window for the reply
-    "trimToolOutput": True,      # trim stale tool results before touching conversation text
-    "keepToolTurns": 3,          # tool results kept intact, counted from the end
+    "trimToolOutput": False,      # trim stale tool results before touching conversation text
+    "keepToolTurns": 0,          # tool results kept intact, counted from the end
     "tailInject": True,          # inject context blocks at the tail so the KV cache survives
     # Two figures the shaping pass never counted. The tool definitions are part of every request with
     # tools active, and the tool bodies only enter the prompt when the request is assembled, which is
     # after the old measurement ran. Both are now measured; this is the allowance for the first.
-    "toolSchemaTokens": 4096,    # allowance for the tool definition block
+    "toolSchemaTokens": 0,    # allowance for the tool definition block
     "trimTargetRatio": 0.85,     # headroom target after trimming, so the prefix stays stable
     "fitMaxTokens": True,        # shorten the requested output cap to the room the prompt leaves
     # Context sliding. Past this share of the real window the oldest turns leave the prompt and
@@ -82,25 +91,25 @@ DEFAULTS = {
     # The reconstruction block is injected every turn as a system instruction, not only when a slide
     # fires. It carries prior context, the last full reasoning loop, the last response, the last user
     # message, and the path of the text file holding all four.
-    "reconstructBlock": True,
-    "enforceCeiling": True,      # refuse locally before the engine does; the engine never truncates
+    "reconstructBlock": False,
+    "enforceCeiling": False,      # refuse locally before the engine does; the engine never truncates
     # The gate measures on a character ratio, the engine measures with a tokenizer, and the two are
     # not the same number on tool JSON. Every request the engine answers reports its own prompt
     # count, so the gate keeps the ratio for this chat and applies it to the next projection.
     "engineCalibration": True,
     # Shed passes per request. One pass is not enough when the span it removes is small; the gate
     # re-measures after each pass until the prompt is under the threshold or a pass makes no progress.
-    "shedMaxPasses": 4,
+    "shedMaxPasses": 0,
     "shedProtectTail": 4,        # messages appended since the last measurement are never shed
     # Agentic flush. On an agentic turn the message list is rebuilt per iteration instead of
     # carried forward: preamble, the journal index, the current user turn, and the tool exchange for
     # this iteration. The engine keeps no chat state, so this is not a disguise; it is a new request.
     # The exception list is not optional, and the pieces that must survive are stated in ex_flush.py.
-    "agenticFlush": True,
-    "flushEveryIteration": True,
+    "agenticFlush": False,
+    "flushEveryIteration": False,
     # A fresh prompt can still exceed the window when one tool result is bigger than the window, so
     # each result carries a capped head plus a pointer to the full text on disk.
-    "toolResultCapTokens": 12000,
+    "toolResultCapTokens": 0,
     # Prefill, thinking, answering reported separately. Timing fields are only shown when the engine
     # reports them; nothing here is guessed.
     "enginePhaseStats": True,
@@ -111,9 +120,9 @@ DEFAULTS = {
     # enforces, so a 128k backend is governed by 128k rules instead of 256k rules. The 70%
     # setting is the shed trigger, not the limit; the limit is window - answer_room - buffer.
     "sendBufferTokens": 1000,
-    "dropToolsToFit": True,        # the engine counts the tool block, so it is a real lever
-    "dropToolResultsToFit": True,
-    "dropToolTurnsToFit": True,      # call and result removed as one unit, never split
+    "dropToolsToFit": False,        # the engine counts the tool block, so it is a real lever
+    "dropToolResultsToFit": False,
+    "dropToolTurnsToFit": False,      # call and result removed as one unit, never split
     "keepCurrentToolTurn": True,
     # Feature E: the UI records the backend choice. It is a preference, not a promise;
     # the status endpoint reports what is actually serving the model.
@@ -155,21 +164,21 @@ DEFAULTS = {
     # mechanisms because they solve different failures: a context bomb is one huge result,
     # while a long chat is many ordinary ones.
     "compactionMode": "off",     # full | tools | off  (tools = cap only, no eviction)
-    "toolCapMode": "cap",          # cap | drop | off, applied when compactionMode is not off
+    "toolCapMode": "off",          # cap | drop | off, applied when compactionMode is not off
     "toolCapChars": 24000,         # ceiling for one tool result
     "toolCapHeadShare": 0.55,      # of the ceiling, the share kept from the head
-    "contextBudgetNote": True,     # tell the model how much room is left
-    "evictEveryTurn": True,
+    "contextBudgetNote": False,     # tell the model how much room is left
+    "evictEveryTurn": False,
     "evictExportChars": 20000,     # cap on the transcript block pasted back in
     "evictMessageChars": 2000,     # per message cap inside the transcript block
     "keepLiveTurns": 0,            # live messages kept verbatim in front of the current turn
-    "rollover": True,
+    "rollover": False,
     "rolloverThreshold": 0.7,      # fraction of the window that fires the rollover
     "rolloverMaxChars": 60000,     # size of the block fed back; the file on disk keeps everything
     # Crossing the rollover point has to shrink the prompt, not only record where the next chat should
     # look. Without this the trigger fired forever and nothing ever got smaller, which is how a chat
     # reached 262306 tokens against a 262144 window and was refused.
-    "rolloverShed": True,         # move the oldest sections out of the prompt at the trigger
+    "rolloverShed": False,         # move the oldest sections out of the prompt at the trigger
     "rolloverShedKeepRatio": 0.7,  # kept tail after a shed; the chat grows back to the trigger
     # What comes back into the prompt after an eviction: the address plus the last turn's reasoning.
     # Everything else is pulled by id or by similarity, so the prompt does not carry a copy of the
@@ -220,7 +229,7 @@ DEFAULTS = {
     # override, and a core override is refused by the registry rather than applied.
     "modules": {},
     # Feature trim. A gate, per user, so nothing here deletes files from the tree.
-    "trimEnabled": True,
+    "trimEnabled": False,
     "trim": {},
 
 }

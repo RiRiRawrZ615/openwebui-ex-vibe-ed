@@ -628,9 +628,16 @@ def prompt_gate(
         measured = int(tool_schema_tokens or 0)
     except (TypeError, ValueError):
         measured = 0
-    allowance = measured if measured > 0 else max(
-        0, int(settings.get("toolSchemaTokens") or DEFAULT_TOOL_SCHEMA_TOKENS)
-    )
+    # An explicit 0 means no allowance. `or DEFAULT` turned 0 into 4096, so setting the key to 0
+    # to switch the allowance off switched it to the default instead.
+    _schema_cfg = settings.get("toolSchemaTokens")
+    if _schema_cfg is None:
+        allowance = measured if measured > 0 else max(0, int(DEFAULT_TOOL_SCHEMA_TOKENS))
+    else:
+        try:
+            allowance = measured if measured > 0 else max(0, int(_schema_cfg))
+        except (TypeError, ValueError):
+            allowance = measured if measured > 0 else max(0, int(DEFAULT_TOOL_SCHEMA_TOKENS))
     ratio = float(settings.get("rolloverThreshold") or 0.7)
     keep_ratio = float(settings.get("rolloverShedKeepRatio") or 0.7)
     keep_tool_turns = int(settings.get("keepToolTurns") or DEFAULT_KEEP_TOOL_TURNS)
@@ -741,7 +748,13 @@ def prompt_gate(
     shed_target = max(1, int(budget * keep_ratio))
     if settings.get("rollover") and settings.get("rolloverShed") and report["trigger"]:
         counter = lambda m: int(message_tokens(m) * calibration)
-        max_passes = max(1, int(settings.get("shedMaxPasses") or SHED_MAX_PASSES))
+        # 0 means do not shed. max(1, ...) turned "off" into "one pass anyway".
+        try:
+            max_passes = int(settings.get("shedMaxPasses"))
+        except (TypeError, ValueError):
+            max_passes = SHED_MAX_PASSES
+        if max_passes <= 0:
+            max_passes = 0
         keep_tail = max(0, int(protect_tail or 0))
         passes: list[dict] = []
         index_blocks: list[str] = []

@@ -33,6 +33,41 @@
 }
 
 /*
+  INLINE CODE AND PROMPT-BOX BORDER WERE PULLING THE WRONG NAVY.
+
+  The prose plugin colours inline code from --tw-prose-code (and dark:prose-invert from
+  --tw-prose-invert-code). This theme only overrides --color-gray-*, so those prose variables
+  kept their stock near-grey values while everything around them went navy. On desktop the
+  inline `code` text and the input border both rendered dark-on-dark and were effectively
+  invisible.
+
+  Fix: point the prose code variables at real text colours, and pin the prose palette to the
+  same surface/text the rest of the theme uses so nothing else silently drifts.
+*/
+@layer base {
+	:root {
+		--tw-prose-code: var(--color-gray-800);
+		--tw-prose-pre-code: var(--color-gray-800);
+		--tw-prose-pre-bg: var(--color-gray-50);
+	}
+	.dark {
+		--tw-prose-code: var(--owv-text, #e6ecf5);
+		--tw-prose-pre-code: var(--owv-text, #e6ecf5);
+		--tw-prose-pre-bg: var(--color-gray-900);
+	}
+	/* Inline code specifically: it inherits prose-code, so state it once and be explicit. */
+	.prose :where(code):not(:where([class~='not-prose'] *)),
+	.prose-sm :where(code):not(:where([class~='not-prose'] *)) {
+		color: var(--tw-prose-code);
+		font-weight: 400;
+	}
+	.dark .prose :where(code):not(:where([class~='not-prose'] *)),
+	.dark .prose-sm :where(code):not(:where([class~='not-prose'] *)) {
+		color: var(--tw-prose-code);
+	}
+}
+
+/*
   The default border color has changed to `currentColor` in Tailwind CSS v4,
   so we've added these compatibility styles to make sure everything still
   looks the same as it did with Tailwind CSS v3.
@@ -112,6 +147,23 @@
 	.font-primary,
 	.font-secondary {
 		font-family: var(--font-sans);
+	}
+
+	/*
+	  Prompt-box border. The stock class was dark:border-gray-850/50, and gray-850 is the
+	  theme's own navy (#1c3450). At 50% over a navy background that is invisible, which is
+	  the "border pulling the wrong dark blue" bug. These two utilities render the line in
+	  the accent colour instead, bright enough to read as a border and still on-theme.
+	*/
+	.dark .owv-prompt-border {
+		border-color: rgb(34 64 95 / 0.85);
+	}
+	.dark .owv-prompt-border-strong,
+	.dark .focus-within\:owv-prompt-border-strong:focus-within {
+		border-color: rgb(60 100 145 / 0.95);
+	}
+	.owv-prompt-border {
+		border-color: rgb(226 232 240 / 0.9);
 	}
 }
 

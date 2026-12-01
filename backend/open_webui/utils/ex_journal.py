@@ -133,7 +133,14 @@ def partition(
     assistant_positions = [i for i, m in enumerate(messages) if m.get("role") == "assistant"]
     if assistant_positions:
         # Positions inside the window: the last N assistant messages.
-        first_kept = assistant_positions[max(0, len(assistant_positions) - max(1, int(reasoning_window)))]
+        # 0 means unlimited: keep every reasoning block. The old max(1, N) turned 0 into 1, so
+        # "no journal" still journaled all but the newest.
+        _rw = int(reasoning_window)
+        first_kept = (
+            assistant_positions[0]
+            if _rw <= 0
+            else assistant_positions[max(0, len(assistant_positions) - _rw)]
+        )
     else:
         first_kept = -1
 
@@ -147,7 +154,14 @@ def partition(
         for j, item in enumerate(m["output"]):
             if isinstance(item, dict) and item.get("type") == "function_call_output":
                 tool_output_slots.append((i, j))
-    first_kept_tool = tool_output_slots[max(0, len(tool_output_slots) - max(1, int(tool_output_window)))] if tool_output_slots else None
+    # Same rule: 0 keeps every tool output rather than only the newest.
+    _tw = int(tool_output_window)
+    if not tool_output_slots:
+        first_kept_tool = None
+    elif _tw <= 0:
+        first_kept_tool = tool_output_slots[0]
+    else:
+        first_kept_tool = tool_output_slots[max(0, len(tool_output_slots) - _tw)]
 
     for i, message in enumerate(messages):
         role = message.get("role")
@@ -239,9 +253,14 @@ def partition(
                 # window bounded count only, so an in-window body of any size stayed verbatim,
                 # which is how a single output reached 928 KB in stored history.
                 inside_tool_window = first_kept_tool is not None and (i, pos) >= first_kept_tool
-                oversized = len(text) > tool_output_max_chars
-                over_budget = inside_tool_window and (
-                    window_used + len(text) > tool_output_window_max_chars
+                # A cap of 0 means no cap, not "everything is oversized".
+                _max_chars = int(tool_output_max_chars)
+                _max_total = int(tool_output_window_max_chars)
+                oversized = _max_chars > 0 and len(text) > _max_chars
+                over_budget = (
+                    inside_tool_window
+                    and _max_total > 0
+                    and window_used + len(text) > _max_total
                 )
                 if not (oversized or over_budget):
                     if inside_tool_window:
