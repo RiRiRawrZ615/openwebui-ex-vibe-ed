@@ -98,6 +98,7 @@ from open_webui.utils.ex_context_window import (
     message_tokens,
     record_engine_count,
     shape_request,
+    tail_insert_index,
 )
 from open_webui.utils.ex_export import verbatim_digest
 from open_webui.utils.ex_settings import resolve_ex_settings
@@ -2274,7 +2275,10 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     # row keeps everything the UI needs to render the reasoning block.
     ex_settings = resolve_ex_settings(user, form_data)
     ex_journal_new = 0
-    if ex_settings['enabled'] and ex_settings['journalWindow'] and metadata.get('chat_id'):
+    # journalWindow 0 means UNLIMITED reasoning kept in the prompt head, not journal-off.
+    # The truthiness test read 0 as disabled, so the journal was never written while the
+    # model was still offered ex_journal__read and every lookup came back empty.
+    if ex_settings['enabled'] and metadata.get('chat_id'):
         try:
             form_data['messages'], ex_journal_new = journal_window(
                 form_data.get('messages', []),
@@ -2459,6 +2463,24 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             ex_requested_max,
             ex_tool_tokens,
         )
+        # Tell the model how much room is left. Imported and defined long ago, never called,
+        # so the model inferred its own budget from transcript shape instead of being told.
+        try:
+            _ex_used = int(ex_gate.get('measured_after') or 0)
+            _ex_note = remaining_context_note(ex_window, _ex_used, ex_settings)
+            if _ex_note:
+                # Placement matters. Appending to the end of `shaped` puts the note AFTER the
+                # newest user turn, and in an agentic turn the list can end on a tool result, so
+                # the note was landing between a tool call and its result. tail_insert_index is
+                # the helper that exists for this: the draft-less slot immediately before the
+                # newest user turn, which is both pair-safe and the cache-friendly position,
+                # since everything before it is already in the KV cache. `or []` because it can
+                # legitimately return 0 for a prompt with no user message.
+                _ex_idx = tail_insert_index(shaped) or 0
+                shaped = [*shaped[:_ex_idx], {'role': 'system', 'content': _ex_note}, *shaped[_ex_idx:]]
+                ex_context_blocks.append({'role': 'system', 'content': _ex_note})
+        except Exception:
+            log.exception('EX context budget note failed; continuing without it')
         form_data['messages'] = shaped
         # The send has to match what was measured. If the fit dropped the tool definitions to make
         # room, the request must not still carry them; that is how a gate reporting a prompt that

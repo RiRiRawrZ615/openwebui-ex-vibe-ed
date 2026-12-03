@@ -230,6 +230,24 @@ DEFAULTS = {
     "modules": {},
     # Feature trim. A gate, per user, so nothing here deletes files from the tree.
     "trimEnabled": False,
+    # --- Added by audit 2026-12-03. Each key below was read via settings.get() somewhere in
+    # the request path but was ABSENT from DEFAULTS, and resolve_ex_settings drops every key it
+    # does not recognise. So a stored value was silently discarded and the call site fell back to
+    # its own `or` literal. retryGate is the sharpest case: stored True, resolved to nothing, so
+    # the tightened gate retry could never fire.
+    "retryGate": True,
+    "maxIterations": 0,          # 0 = no separate ceiling; the loop guard owns iteration limits
+    "evictStateless": True,      # per-turn eviction also applies to a chat with no id
+    "_exportCapChars": 0,        # character cap on the per-turn flat export
+    "briefMaxLines": 0,          # 0 = module default, resolved inside ex_perturn
+    "briefLineChars": 0,
+    "briefMaxChars": 0,
+    "compactMaxLines": 0,
+    "compactMinChars": 0,
+    "contextRatio": 0.0,         # 0 = fall through to rolloverThreshold
+    "keepRatio": 0.0,            # 0 = fall through to the module constant
+    "rolloverKeepTurns": 0,      # 0 = fall through to the module default
+
     "trim": {},
 
 }

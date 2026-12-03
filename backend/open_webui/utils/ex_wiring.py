@@ -113,7 +113,8 @@ def read_previous_context(
     # than by being told which chat it came from.
     if not pasted and key:
         source = resolve_source(data_dir, key, "", consume=True)
-        pasted = read_chat(data_dir, source)
+        if source and source != key:
+            pasted = read_chat(data_dir, source)
 
     if not pasted:
         return None
@@ -673,8 +674,25 @@ def prompt_gate(
 
     # 1. Tool output first. Lossless for conversation text, and this is the part that usually
     #    brings a chat back under the window without shedding anything.
-    target = int(budget * float(settings.get("trimTargetRatio") or TRIM_TARGET_RATIO))
-    shaped = trim_to_budget(messages, target, keep_tool_turns=keep_tool_turns)
+    # GATED. This used to run on every request with no condition, so a 53k prompt was trimmed
+    # toward a 115k target it was already under, stubbing tool output the model still needed and
+    # reporting shed passes 0. The trim exists to make an over-budget prompt fit; when the prompt
+    # already fits, compaction is the right mechanism and trimming must not compete with it.
+    # The pressure condition alone was not enough: trimEnabled: false still trimmed, because
+    # this branch never consulted the setting. Both conditions are required, so a user who
+    # turns trimming off gets a measured prompt and no rewriting, and the official compaction
+    # path is the only mechanism that acts.
+    trim_allowed = settings.get("trimEnabled", True)
+    if before > budget and trim_allowed:
+        target = int(budget * float(settings.get("trimTargetRatio") or TRIM_TARGET_RATIO))
+        shaped = trim_to_budget(messages, target, keep_tool_turns=keep_tool_turns)
+    else:
+        shaped = messages
+        # Explicit, because "trimmed: False" alone does not say whether trimming found nothing to
+        # do or was deliberately switched off. The gate log is read during incidents, so it has to
+        # distinguish the two.
+        if not trim_allowed:
+            report["trim_disabled"] = True
     report["trimmed"] = projected_tokens(shaped, allowance) != before
     report["tokens_after_trim"] = projected_tokens(shaped, allowance)
 

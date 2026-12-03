@@ -388,7 +388,7 @@ def resolve_source(data_dir: str, chat_id: str, user_id: str = "", consume: bool
                     _write_manifest(root, chat_id, user_id, source, 0, 0, 0)
                     return source
 
-    return chat_id
+    return ""
 
 
 def index_block(data_dir: str, chat_id: str, settings: dict) -> str:

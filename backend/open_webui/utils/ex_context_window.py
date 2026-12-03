@@ -661,6 +661,7 @@ def apply_overflow_policy(
     *,
     keep_tool_turns: int = DEFAULT_KEEP_TOOL_TURNS,
     target_ratio: float = TRIM_TARGET_RATIO,
+    settings: dict | None = None,
 ) -> tuple[list[dict], dict]:
     """Trim toward a headroom target rather than exactly to the budget.
 
@@ -677,6 +678,15 @@ def apply_overflow_policy(
         "tokens_after": incoming,
         "over_budget": incoming > budget,
     }
+    # trimEnabled is the user-facing switch that means "do not rewrite my transcript". It was
+    # declared in DEFAULTS and read NOWHERE on this path, so setting it to False still stubbed
+    # every tool result the moment the prompt crossed the budget. Honouring it here is the
+    # difference between a reported measurement and a silent content deletion.
+    settings = settings or {}
+    if not settings.get("trimEnabled", True):
+        report["trim_disabled"] = True
+        report["over_budget"] = incoming > budget
+        return list(messages or []), report
     if budget <= 0 or incoming <= budget:
         return list(messages or []), report
 
@@ -886,7 +896,7 @@ def shape_request(
     """
     budget = resolve_budget(window, reply_reserve=reply_reserve, max_tokens=max_tokens)
     shaped, report = apply_overflow_policy(
-        messages, budget, keep_tool_turns=keep_tool_turns
+        messages, budget, keep_tool_turns=keep_tool_turns, settings=settings
     )
     if context_block:
         shaped, injection = inject_at_tail(shaped, context_block)
