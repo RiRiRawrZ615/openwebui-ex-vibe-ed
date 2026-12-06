@@ -47,7 +47,6 @@
 	} from '$lib/utils';
 	import { WEBUI_API_BASE_URL, WEBUI_BASE_URL } from '$lib/constants';
 	import { resolveLocalizedModelName } from '$lib/utils/localizedContent';
-	import equal from 'fast-deep-equal';
 
 	import Name from './Name.svelte';
 	import ProfileImage from './ProfileImage.svelte';
@@ -154,19 +153,34 @@
 	$: if (history.messages) {
 		const source = history.messages[messageId];
 		if (source) {
-			// Fast path for the fields that change most often while streaming.
-			// Responses streams update output even when legacy content is unchanged.
+			// A streaming message arrives as a brand-new store object on every socket event,
+			// and that object grows with the turn: every tool call, every result, every
+			// reasoning block. Deep-cloning it on every event is O(message) per token, and
+			// the clone gets more expensive the longer the turn runs, which is exactly why
+			// the whole client crawled to a halt once a turn got really long while the engine
+			// kept generating at full speed. So a live message aliases the store object (the
+			// streaming path never mutates in place, it swaps the object, which is what this
+			// block already keys on), and a done message clones once so later in-place store
+			// writes (refresh merges, outlet) are still caught by the probe below.
 			if (source !== messageSource) {
 				messageSource = source;
-				message = structuredClone(source);
+				message = source.done ? structuredClone(source) : source;
 			} else if (
+				// Every probe here is O(1): a value or length comparison. The old slow path
+				// was a deep equal() over the whole message, which for a done message with
+				// megabytes of tool output ran on every event of every other message in the
+				// chat. These fields cover what actually changes in place: refresh merges
+				// rewrite content, status pushes grow statusHistory, and the file/error/usage
+				// events swap those fields.
 				message.content !== source.content ||
 				message.done !== source.done ||
-				message.output?.length !== source.output?.length
+				(message.output?.length ?? 0) !== (source.output?.length ?? 0) ||
+				(message.sources?.length ?? 0) !== (source.sources?.length ?? 0) ||
+				(message.statusHistory?.length ?? 0) !== (source.statusHistory?.length ?? 0) ||
+				(message.files?.length ?? 0) !== (source.files?.length ?? 0) ||
+				!!message.error !== !!source.error ||
+				!!message.usage !== !!source.usage
 			) {
-				message = structuredClone(source);
-			} else if (!equal(message, source)) {
-				// Slow path: full comparison for infrequent changes (sources, annotations, status, etc.)
 				message = structuredClone(source);
 			}
 		}
@@ -272,7 +286,24 @@
 
 	// Message-list estimate only. System prompt and tool schemas are not counted here,
 	// so the row labels the window as message-only.
-	$: exWindowTokens = message ? estimateMessagesTokens(createMessagesList(history, message.id)) : 0;
+	//
+	// Gated and throttled, because this is the most expensive line in the component:
+	// createMessagesList walks the whole chain and estimateMessagesTokens JSON.stringify's
+	// the output of every message in it. Run per event on EVERY message component (what an
+	// unguarded $: does, since the history prop is invalidated on every streaming event),
+	// it is O(chat) per token and the other half of why a long turn crawled the client.
+	// Only the live message renders this figure at all: the StatsRow on a done message
+	// (line with exStats) does not carry windowTokens. So only the live message computes
+	// it, at most once a second; the window chip does not need token-rate freshness.
+	let exWindowTokens = 0;
+	let exWindowAt = 0;
+	$: if (message && message.role === 'assistant' && !message.done && exSettings.liveStats) {
+		const now = Date.now();
+		if (now - exWindowAt >= 1000) {
+			exWindowAt = now;
+			exWindowTokens = estimateMessagesTokens(createMessagesList(history, message.id));
+		}
+	}
 
 	// The window fill, from the engine's request size, falling back to the message estimate only when
 	// nothing else is known. Held across the chat so it grows rather than resetting each turn.

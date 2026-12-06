@@ -5,6 +5,14 @@ import os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from open_webui.utils import ex_perturn as P
 from open_webui.utils.ex_context_window import message_tokens
 
+# The injected block is the bounded brief now, not the old verbatim transcript paste.
+# Accept either marker so this test does not pin one shape of the handoff.
+BLOCK_MARKERS = (P.MARKER, P.BRIEF_MARKER)
+
+def is_block(m):
+    c = str(m.get('content', ''))
+    return any(c.startswith(mk) for mk in BLOCK_MARKERS)
+
 def msgs_fixture(turns=12, tool_body=900):
     m = [{'role': 'system', 'id': 'sys', 'content': 'You are an agent. Follow the rules.'}]
     for i in range(turns):
@@ -36,7 +44,7 @@ try:
     check('prompt shrinks', after1 < before, f'{before} -> {after1}')
     check('system head survives', any(m.get('role') == 'system' and 'agent' in str(m.get('content')) for m in out))
     check('live user turn survives', any(m.get('role') == 'user' and 'request number 11' in str(m.get('content')) for m in out))
-    check('handoff is one block', sum(1 for m in out if str(m.get('content','')).startswith(P.MARKER)) == 1)
+    check('handoff is one block', sum(1 for m in out if is_block(m)) == 1)
     check('transcript file written', P.transcript_path(d, 'chat-1').exists())
     t1 = P.transcript_path(d, 'chat-1').read_text()
     check('transcript holds the evicted text', 'request number 0' in t1, f'{len(t1)} chars')
@@ -52,7 +60,7 @@ try:
           f"count {t1.count('request number 0 ')} -> {t2.count('request number 0 ')}")
     check('new turn appended', 'request number 11' in t2)
     check('replaces the handoff, does not stack',
-          sum(1 for m in out2 if str(m.get('content','')).startswith(P.MARKER)) == 1)
+          sum(1 for m in out2 if is_block(m)) == 1)
     after2 = sum(message_tokens(m) for m in out2)
     check('prompt stays bounded across turns', after2 < before * 0.5, f'turn1={after1} turn2={after2} full={before}')
 
@@ -72,7 +80,7 @@ try:
     # export cap respected
     S2 = dict(S, evictExportChars=1500)
     out5, rep5 = P.per_turn_evict(msgs_fixture(40), S2, d, 'chat-4')
-    blk = [m for m in out5 if str(m.get('content','')).startswith(P.MARKER)][0]
+    blk = [m for m in out5 if is_block(m)][0]
     check('export block obeys its cap', len(str(blk['content'])) < 4000, f"{len(str(blk['content']))} chars")
 
     # growth test: 150 turns must not blow the window

@@ -18,7 +18,6 @@
 	import Skeleton from './Skeleton.svelte';
 	import ProfileImage from './ProfileImage.svelte';
 	import { WEBUI_BASE_URL } from '$lib/constants';
-	import equal from 'fast-deep-equal';
 	import {
 		formatMessageTimestamp,
 		formatMessageTimestampFull,
@@ -70,13 +69,25 @@
 
 	let selectedModelIdx = null;
 
-	let message = structuredClone(history.messages[messageId]);
+	// Same sync fix as ResponseMessage.svelte: a streaming message is a new store object on
+	// every event, so deep-cloning per event is O(message) per token, and the deep equal()
+	// fallback was O(message) per event for every unchanged message in the chat. Live
+	// messages alias the store object; done messages clone once and are probed by field
+	// identity/length only, all O(1).
+	let messageSource = history.messages[messageId];
+	let message = structuredClone(messageSource);
 	$: if (history.messages) {
 		const source = history.messages[messageId];
 		if (source) {
-			if (message.content !== source.content || message.done !== source.done) {
-				message = structuredClone(source);
-			} else if (!equal(message, source)) {
+			if (source !== messageSource) {
+				messageSource = source;
+				message = source.done ? structuredClone(source) : source;
+			} else if (
+				message.content !== source.content ||
+				message.done !== source.done ||
+				(message.output?.length ?? 0) !== (source.output?.length ?? 0) ||
+				(message.statusHistory?.length ?? 0) !== (source.statusHistory?.length ?? 0)
+			) {
 				message = structuredClone(source);
 			}
 		}

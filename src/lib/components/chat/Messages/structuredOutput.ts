@@ -375,6 +375,52 @@ function buildDetailToken(
 	return null;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Per-item build memo.
+//
+// The stream handler replaces the output array on every event, but unchanged items keep their
+// object identity: applyResponseStreamEvent shallow-copies the array and clones only the item
+// it updates. Without a cache, every token rebuilt EVERY item: JSON.stringify plus HTML-encode
+// of every tool call's arguments so far, line-prefixing of every reasoning block, and fresh
+// attribute objects that forced every ToolCallDisplay and Collapsible inside the activity group
+// to re-render. That is O(turn) per token with a heavy constant, and it is the reason the client
+// crawled exactly when a turn got really long. With the cache, unchanged items return the same
+// object, Svelte's keyed each blocks skip them, and only the item actually streaming re-renders.
+//
+// The key is the item object itself (a WeakMap, so entries die with the item), validated against
+// the cross-item inputs that can change a build without the item changing: the tool result paired
+// to a call (its identity flips from undefined to the result object when the result arrives), and
+// whether the item is last (which decides the done flag). thinkingDisplayMode is part of the
+// signature because it changes how a reasoning token renders.
+type BuildCacheEntry = {
+	resultRef: OutputItem | undefined | null;
+	isLast: boolean;
+	mode: string;
+	built: OutputDisplayItem | OutputDetailToken | null;
+};
+
+const buildCache = new WeakMap<OutputItem, BuildCacheEntry>();
+
+function memoBuild(
+	item: OutputItem,
+	resultRef: OutputItem | undefined | null,
+	isLast: boolean,
+	build: () => OutputDisplayItem | OutputDetailToken | null
+): OutputDisplayItem | OutputDetailToken | null {
+	const entry = buildCache.get(item);
+	if (
+		entry &&
+		entry.resultRef === resultRef &&
+		entry.isLast === isLast &&
+		entry.mode === thinkingDisplayMode
+	) {
+		return entry.built;
+	}
+	const built = build();
+	buildCache.set(item, { resultRef, isLast, mode: thinkingDisplayMode, built });
+	return built;
+}
+
 export function buildOutputDisplayItems(output: OutputItem[] = []): OutputDisplayItem[] {
 	const displayItems: OutputDisplayItem[] = [];
 	const currentDetailTokens: OutputDetailToken[] = [];
@@ -418,14 +464,20 @@ export function buildOutputDisplayItems(output: OutputItem[] = []): OutputDispla
 		}
 
 		if (item.type === 'function_call_output') {
-			const inlineFile = getInlineFileFromToolOutput(toolCallByCallId[item.call_id ?? ''], item);
-			if (inlineFile) {
+			const callItem = toolCallByCallId[item.call_id ?? ''];
+			const built = memoBuild(item, callItem, false, () => {
+				const inlineFile = getInlineFileFromToolOutput(callItem, item);
+				return inlineFile
+					? {
+							type: 'file' as const,
+							id: item.id ?? `file-${index}`,
+							item: inlineFile
+						}
+					: null;
+			});
+			if (built) {
 				flushDetails();
-				displayItems.push({
-					type: 'file',
-					id: item.id ?? `file-${index}`,
-					item: inlineFile
-				});
+				displayItems.push(built as OutputDisplayItem);
 			}
 			return;
 		}
@@ -439,7 +491,18 @@ export function buildOutputDisplayItems(output: OutputItem[] = []): OutputDispla
 		}
 
 		if (item.type && GROUPABLE_OUTPUT_TYPES.has(item.type)) {
-			const token = buildDetailToken(item, index === output.length - 1, toolOutputByCallId);
+			const isLastItem = index === output.length - 1;
+			// The paired result's identity is what can change a call's token without the call
+			// item itself changing: 'Preparing...' flips to 'Tool Executed' the moment the
+			// result arrives. Cache on the pair, not the call alone.
+			const resultRef =
+				item.type === 'function_call' ? toolOutputByCallId[item.call_id ?? item.id ?? ''] : undefined;
+			const token = memoBuild(
+				item,
+				resultRef,
+				isLastItem,
+				() => buildDetailToken(item, isLastItem, toolOutputByCallId)
+			) as OutputDetailToken | null;
 			if (token) {
 				hoistedDetailTokens.push(token);
 			}
@@ -451,8 +514,12 @@ export function buildOutputDisplayItems(output: OutputItem[] = []): OutputDispla
 		// It renders through the existing Collapsible, collapsed by default, which is what
 		// produces the familiar 'Thought for N seconds' line.
 		if (item.type === 'reasoning') {
-			if (getReasoningText(item).trim()) {
-				const token = buildReasoningToken(item, index === output.length - 1);
+			const isLastItem = index === output.length - 1;
+			const built = memoBuild(item, null, isLastItem, () => {
+				if (!getReasoningText(item).trim()) {
+					return null;
+				}
+				const token = buildReasoningToken(item, isLastItem);
 				// Three presentations of the same group. The grouping already existed; what was missing
 				// was control over it, so a long agentic turn produced one collapsible per reasoning
 				// block and the chat became a wall of thinking headers.
@@ -463,60 +530,82 @@ export function buildOutputDisplayItems(output: OutputItem[] = []): OutputDispla
 						.join('\n');
 				}
 				(token as OutputDetailToken & { open?: boolean }).open = thinkingDisplayMode === 'expand';
-				displayItems.push({
-					type: 'reasoning',
+				return {
+					type: 'reasoning' as const,
 					id: item.id ?? `reasoning-${index}`,
 					token
-				});
+				};
+			});
+			if (built) {
+				displayItems.push(built as OutputDisplayItem);
 			}
 			return;
 		}
 
 		if (item.type === 'open_webui:context_compaction') {
-			flushDetails();
-			displayItems.push({
-				type: 'context_compaction',
+			const built = memoBuild(item, null, false, () => ({
+				type: 'context_compaction' as const,
 				id: item.id ?? `context-compaction-${index}`,
 				summary: typeof item.summary === 'string' ? item.summary : ''
-			});
+			}));
+			flushDetails();
+			displayItems.push(built as OutputDisplayItem);
 			return;
 		}
 
 		if (item.type === 'message') {
-			const text = getMessageText(item);
-			if (text.trim()) {
-				flushDetails();
-				displayItems.push({
-					type: 'message',
+			const built = memoBuild(item, null, false, () => {
+				const text = getMessageText(item);
+				if (!text.trim()) {
+					return null;
+				}
+				return {
+					type: 'message' as const,
 					id: item.id ?? `message-${index}`,
 					text
-				});
+				};
+			});
+			if (built) {
+				flushDetails();
+				displayItems.push(built as OutputDisplayItem);
 			}
 			return;
 		}
 
 		if (item.type === 'image_generation_call') {
-			if (typeof item.result === 'string' && item.result) {
-				flushDetails();
-				displayItems.push({
-					type: 'image',
+			const built = memoBuild(item, null, false, () => {
+				if (typeof item.result !== 'string' || !item.result) {
+					return null;
+				}
+				return {
+					type: 'image' as const,
 					id: item.id ?? `image-${index}`,
 					src: item.result.startsWith('data:')
 						? item.result
 						: `data:image/${item.output_format || 'png'};base64,${item.result}`
-				});
+				};
+			});
+			if (built) {
+				flushDetails();
+				displayItems.push(built as OutputDisplayItem);
 			}
 			return;
 		}
 
-		const fallbackText = getMessageText(item);
-		if (fallbackText.trim()) {
-			flushDetails();
-			displayItems.push({
-				type: 'message',
+		const built = memoBuild(item, null, false, () => {
+			const fallbackText = getMessageText(item);
+			if (!fallbackText.trim()) {
+				return null;
+			}
+			return {
+				type: 'message' as const,
 				id: item.id ?? `output-${index}`,
 				text: fallbackText
-			});
+			};
+		});
+		if (built) {
+			flushDetails();
+			displayItems.push(built as OutputDisplayItem);
 		}
 	});
 
@@ -525,7 +614,12 @@ export function buildOutputDisplayItems(output: OutputItem[] = []): OutputDispla
 	if (hoistedDetailTokens.length > 0) {
 		displayItems.push({
 			type: 'detail_group',
-			id: `detail-group-${displayItems.length}`,
+			// Stable id on purpose. The old `detail-group-${displayItems.length}` changed
+			// whenever a message item was added, and the keyed each block treats a new key as
+			// a new block: the whole activity group remounted mid-turn and every tool row
+			// inside it re-rendered. One group per build means the constant cannot collide,
+			// and the block now updates in place when the tokens change.
+			id: 'detail-group',
 			tokens: hoistedDetailTokens
 		});
 	}

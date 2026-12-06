@@ -102,6 +102,30 @@ def _pointer(entry_id: int, kind: str, turn: int, summary: str, chars: int) -> s
     )
 
 
+def _reasoning_pointer(entry_id: int, kind: str, turn: int, summary: str, chars: int) -> dict:
+    """The reasoning pointer as a reasoning item, not a message item.
+
+    The item type decides which channel the pointer lands in after conversion. A
+    ``message`` item becomes assistant CONTENT: the model reads its own older turn as
+    something it SAID, and copies the pattern back out as a reply. Measured in the stored
+    history: 38 assistant messages across ~20 chats carried a raw ``[journal turn ...]``
+    pointer as their content or output, visible to the user as a stray message once the
+    chat got deep. A ``reasoning`` item flows through the reasoning channel
+    (``reasoning_content`` for llama.cpp providers), where it reads as the model's own past
+    thinking and the mimicry pressure drops. When ``reasoning_format`` is None the pointer
+    is skipped entirely, which is also fine: the per-turn brief indexes every entry id.
+    """
+    return {
+        "type": "reasoning",
+        "id": f"jptr-{entry_id}",
+        "status": "completed",
+        "start_tag": "<think>",
+        "end_tag": "</think>",
+        "attributes": {"type": "reasoning_content"},
+        "content": [{"type": "output_text", "text": _pointer(entry_id, kind, turn, summary, chars)}],
+    }
+
+
 def partition(
     messages: list[dict],
     *,
@@ -197,10 +221,7 @@ def partition(
                             # the pointer, not the full text, otherwise the window silently
                             # stops applying to older turns.
                             new_output.append(
-                                {
-                                    "type": "message",
-                                    "content": [{"type": "output_text", "text": _pointer(already[0]["id"], "reasoning", turn_number, summarise(text), len(text))}],
-                                }
+                                _reasoning_pointer(already[0]["id"], "reasoning", turn_number, summarise(text), len(text))
                             )
                         else:
                             next_entry_id += 1
@@ -217,10 +238,7 @@ def partition(
                                 }
                             )
                             new_output.append(
-                                {
-                                    "type": "message",
-                                    "content": [{"type": "output_text", "text": _pointer(next_entry_id, "reasoning", turn_number, summarise(text), len(text))}],
-                                }
+                                _reasoning_pointer(next_entry_id, "reasoning", turn_number, summarise(text), len(text))
                             )
                         continue
                     next_entry_id += 1
@@ -237,10 +255,7 @@ def partition(
                         }
                     )
                     new_output.append(
-                        {
-                            "type": "message",
-                            "content": [{"type": "output_text", "text": _pointer(next_entry_id, "reasoning", turn_number, summarise(text), len(text))}],
-                        }
+                        _reasoning_pointer(next_entry_id, "reasoning", turn_number, summarise(text), len(text))
                     )
                 else:
                     new_output.append(item)
@@ -300,22 +315,24 @@ def partition(
                     # the item stays bounded.
                     body = f"{ptr}\n{text[:tool_output_max_chars]}..."
                     window_used += len(body)
-                    new_output.append(
-                        {
-                            "type": "function_call_output",
-                            "call_id": item.get("call_id"),
-                            "output": [{"type": "input_text", "text": body}],
-                        }
-                    )
                 else:
-                    new_output.append(
-                        {
-                            "type": "message",
-                            "content": [{"type": "output_text", "text": ptr}],
-                        }
-                    )
-                continue
-                new_output.append(item)
+                    # Pointer only, no excerpt: it is outside the window, so the window budget
+                    # does not carry it and an excerpt would re-add up to max_chars per stale
+                    # output for no benefit.
+                    body = ptr
+                # The function_call_output shape is kept for BOTH cases. The old out-of-window
+                # branch replaced the output with a bare `message` item carrying the pointer,
+                # which did two kinds of damage: it put the pointer in the assistant CONTENT
+                # channel, where the model copied it back out as a reply (the stray
+                # "[journal turn ...]" messages), and it left the function_call without its
+                # paired result. A tool pointer belongs in the tool-result channel either way.
+                new_output.append(
+                    {
+                        "type": "function_call_output",
+                        "call_id": item.get("call_id"),
+                        "output": [{"type": "input_text", "text": body}],
+                    }
+                )
                 continue
 
             new_output.append(item)
