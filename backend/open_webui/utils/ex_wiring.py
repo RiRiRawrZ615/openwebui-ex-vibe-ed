@@ -494,6 +494,67 @@ def forget_chat_memory(data_dir, chat_id: str) -> dict:
         return {"deleted": 0, "error": f"{type(exc).__name__}: {exc}"}
 
 
+def readback_note(
+    data_dir: Path | str,
+    chat_id: str,
+    *,
+    limit: int = 12,
+    max_chars: int = 3000,
+) -> str:
+    """The turn-loss readback: the tail of this chat's journal, attached once when turns are lost.
+
+    The journal is a log and the log never writes itself into the prompt. The one exception is
+    recovery: when context was actually lost (per-turn eviction dropped turns, or a slide fired),
+    the model should not have to guess or go looking for what happened. This attaches the newest
+    entry summaries so the turn continues with the thread intact.
+
+    It is deliberately NOT a per-turn index. The old brief re-listed every entry every turn, which
+    mutated the prompt tail constantly and gave the model a wall of ``[eN] turn N`` lines to
+    imitate. This fires only on a loss event, is capped, and says plainly that it is a log excerpt
+    rather than conversation.
+    """
+    if not chat_id:
+        return ""
+    try:
+        path = journal_path(data_dir, chat_id)
+        if not path.exists():
+            return ""
+        entries = journal_index(path, limit=limit)
+        if not entries:
+            return ""
+        lines = []
+        used = 0
+        for e in reversed(entries):  # newest first
+            line = "[e%s] turn %s %s: %s" % (
+                e.get("id"),
+                e.get("turn"),
+                e.get("kind"),
+                (e.get("summary") or "").strip()[:160],
+            )
+            if used + len(line) > max_chars:
+                break
+            lines.append(line)
+            used += len(line)
+        if not lines:
+            return ""
+        lines.reverse()
+        return "\n".join(
+            [
+                "[context readback]",
+                "Turns were dropped from the prompt to keep the window healthy. This is the tail of",
+                "the chat's reasoning journal: a log of what was decided and done, oldest first. It is",
+                "not conversation and not something the user said. Continue from where it ends. If you",
+                "need a step in full, ex_journal__read(entry=N) reads it, and ex_journal__index lists",
+                "the chat. Nothing here is injected again on later turns; it appears only when turns are lost.",
+                "",
+            ]
+            + lines
+        )
+    except Exception:
+        log.exception("EX journal readback failed; continuing without it")
+        return ""
+
+
 def digest(settings: dict, compacted_messages: list[dict]) -> str | None:
     """Verbatim digest, or None when the setting is off.
 
@@ -602,6 +663,11 @@ def prompt_gate(
             # gate below still runs on the full list, which is the pre-existing behaviour.
             log.warning("EX per-turn eviction failed, keeping the full prompt: %s", exc)
             per_turn_report = {"error": str(exc), "evicted": 0}
+
+    # The turn-loss readback. Turns were just dropped, so the model gets the journal tail once,
+    # here, instead of a per-turn index that mutates the prompt forever. A slide firing below sets
+    # report["slid"] and appends the same note after section 2b.
+    _readback_pending = bool(per_turn_report.get("evicted")) and bool(chat_id)
 
     # Never plan for more room than the engine has. A configured window larger than the handshake
     # turns a request that should have been shed into a request the engine refuses, which is how a
@@ -723,6 +789,7 @@ def prompt_gate(
         # useless once this runs every turn, so the state stores the journal entries the tool can
         # read back. Written only on a real slide, same as the shed counter was.
         if report["slid"]:
+            _readback_pending = True
             report["state"] = record_slide(
                 str(data_dir),
                 chat_id,
@@ -755,6 +822,21 @@ def prompt_gate(
             "tokens": inject_report.get("tokens"),
         }
         report["tokens_after_reconstruct"] = projected_tokens(shaped, allowance)
+
+    # 2c. The turn-loss readback, attached once when turns were lost this request (eviction above,
+    # or a slide). The journal stays a log otherwise: no pointers, no per-turn index, nothing in
+    # the prompt head that mutates. This is the single place the log is allowed to speak, and it
+    # speaks only at the moment something was taken away.
+    if _readback_pending:
+        note = readback_note(data_dir, chat_id)
+        if note:
+            shaped = [m for m in shaped if "[context readback]" not in str(m.get("content", ""))]
+            shaped, rb_report = inject_at_tail(shaped, note)
+            report["readback"] = {
+                "injected": bool(rb_report.get("injected")),
+                "tokens": rb_report.get("tokens"),
+            }
+            report["tokens_after_readback"] = projected_tokens(shaped, allowance)
 
     # 2. Shed only when the honest count crosses the rollover point. The dump is written before
     #    anything leaves the prompt, so the copy on disk exists first.

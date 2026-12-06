@@ -159,7 +159,9 @@ export const EX_DEFAULTS: ExSettings = {
 	shedFeedBackReasoning: true,
 	shedReasoningChars: 2000,
 	reasoningFiles: true,
-	reasoningOnDemand: true,
+	// Off by default: the per-turn reasoning index mutated the prompt tail every turn and gave
+	// the model ids to imitate. Recovery is pull-based now (journal tools + turn-loss readback).
+	reasoningOnDemand: false,
 	reasoningExcerptChars: 160,
 	rolloverCarryOnce: true,
 	engineStatus: true,

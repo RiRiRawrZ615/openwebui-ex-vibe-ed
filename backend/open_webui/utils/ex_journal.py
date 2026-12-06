@@ -16,10 +16,9 @@ Two things this solves, in order of importance:
    user-readable, and reachable by a tool on demand. Nothing enters the prompt unless a
    lookup actually fires, so the stable prompt head stays cacheable.
 
-The same mechanism is applied to long tool outputs, because ``truncate_content()`` is
-lossy in the model-facing copy. The raw item survives on the message, but the model only
-ever sees the truncated version. Here the full text goes to the journal and the prompt
-carries a pointer.
+The same applies to long tool outputs: the raw item survives on the message and
+in the prompt, and the full text is mirrored here so a context-shedding pass that
+later drops it from the prompt leaves a recoverable copy behind.
 
 Tool-call pairing is not disturbed: ``function_call`` items and their
 ``function_call_output`` results are left exactly as they are. Only reasoning text and
@@ -95,35 +94,31 @@ def journal_path(data_dir: Path | str, chat_id: str) -> Path:
     return root / f"{safe}.md"
 
 
-def _pointer(entry_id: int, kind: str, turn: int, summary: str, chars: int) -> str:
-    return (
-        f"{POINTER_PREFIX} turn {turn} {kind} id={entry_id} {chars} chars: {summary} | "
-        f"full text is stored, retrieve with ex_journal__read(entry={entry_id})"
-    )
+# The journal is a LOG. Nothing it holds is ever placed back into the prompt.
+#
+# The pointer era, for the record: partition used to replace out-of-window reasoning and
+# oversized tool outputs with ``[journal turn N ... id=X ... retrieve with ...]`` lines
+# in the model-facing copy. Two failures followed. First, the pointers sat in the content
+# channel and the model copied them back out as replies (38 stored messages across ~20
+# chats). Moving them to the reasoning channel moved the mimicry instead of removing it:
+# the model began its turn by writing a pointer as its own "thought", and a turn that
+# starts by transcribing an id does not start by doing the work. The measured case stalled
+# mid-tool-call with two pointer "Thought" blocks where reasoning should have been.
+# Second, the pointers and the per-turn brief index mutated the prompt head every turn,
+# which is exactly what the engine's KV cache reuses. A log that rewrites the prompt is
+# not a log.
+#
+# So the rule now, in one line: the journal records, the prompt never carries it. Old
+# reasoning leaves the prompt and leaves no marker. An evicted tool result keeps its
+# function_call_output shape with a static stub, because pairing needs the result to
+# exist, and the stub names no id, no summary, no entry. Recovery is pull-based: the
+# ex_journal tools read the log when something actually goes wrong, and the harness
+# readback attaches it at turn loss. See the readback_note in ex_wiring.
 
-
-def _reasoning_pointer(entry_id: int, kind: str, turn: int, summary: str, chars: int) -> dict:
-    """The reasoning pointer as a reasoning item, not a message item.
-
-    The item type decides which channel the pointer lands in after conversion. A
-    ``message`` item becomes assistant CONTENT: the model reads its own older turn as
-    something it SAID, and copies the pattern back out as a reply. Measured in the stored
-    history: 38 assistant messages across ~20 chats carried a raw ``[journal turn ...]``
-    pointer as their content or output, visible to the user as a stray message once the
-    chat got deep. A ``reasoning`` item flows through the reasoning channel
-    (``reasoning_content`` for llama.cpp providers), where it reads as the model's own past
-    thinking and the mimicry pressure drops. When ``reasoning_format`` is None the pointer
-    is skipped entirely, which is also fine: the per-turn brief indexes every entry id.
-    """
-    return {
-        "type": "reasoning",
-        "id": f"jptr-{entry_id}",
-        "status": "completed",
-        "start_tag": "<think>",
-        "end_tag": "</think>",
-        "attributes": {"type": "reasoning_content"},
-        "content": [{"type": "output_text", "text": _pointer(entry_id, kind, turn, summary, chars)}],
-    }
+# Static, id-free, and the same string every time, so it cannot be mistaken for content
+# and cannot mutate the cached prefix on its own.
+EVICTED_TOOL_STUB = "[tool result evicted from context]"
+CLIPPED_MARKER = "...[clipped; full text in the chat journal]"
 
 
 def partition(
@@ -137,210 +132,126 @@ def partition(
     base_entry_id: int = 0,
     journal_lookup: dict[str, list[dict]] | None = None,
 ) -> tuple[list[dict], list[dict]]:
-    """Split messages into what the model should see and what belongs in the journal.
+    """A pure logging pass. The journal records; the prompt is never mutated.
 
-    Returns (model_messages, new_entries). Input messages are not mutated: a shallow
-    copy is made for the model-facing path so the stored message keeps everything the
-    UI needs to render the reasoning block.
+    RiRi's ruling, 2026-12-06, after two leak generations: the journal is a
+    log. It records reasoning and large tool output so they are recoverable
+    when something goes wrong, and the model-facing messages pass through
+    UNCHANGED. No pointers, no stubs, no replacement items of any kind.
 
-    ``reasoning_window`` counts assistant messages from the end. Only the last N keep
-    their reasoning in the prompt head. Everything older becomes a journal entry and the
-    model-facing copy carries a pointer instead.
+    Why not pointers. Every generation of this feature put a pointer line into
+    the model-facing copy, and every generation leaked:
+
+      - As `message` items, the pointer became assistant CONTENT. The model
+        read its own older turn as something it had SAID and copied the pattern
+        back out as a reply: 38 stored assistant messages across ~20 chats.
+      - As `reasoning` items, the pointer rode the reasoning_content replay.
+        The model read pointer lines as its own past thinking and echoed them
+        into its NEW reasoning, which rendered as stray Thought blocks and
+        hijacked a tool call mid-flight.
+      - Either way the prefix MUTATED every turn, so the engine's KV cache was
+        invalidated from the first substituted item onward. On a 1M-context
+        box that is prefill paid on every request for no benefit.
+
+    A log has none of those failure modes. The prompt only ever grows, so the
+    cached prefix survives from turn to turn, and retrieval stays deliberate:
+    ex_journal__index and ex_journal__read exist for exactly that, and the
+    per-turn brief indexes the entry ids when a context replacement fires.
+
+    The window parameters are kept for signature compatibility with
+    ex_wiring.journal_window and the settings resolver. reasoning_window no
+    longer shapes the prompt (nothing leaves it anymore); tool_output_max_chars
+    remains the threshold for what is worth logging, because every tool output
+    is already in the chat record and the journal exists for the large ones.
+
+    Idempotency is unchanged in spirit: partition runs on every request, so an
+    entry is appended only for content the journal does not already hold.
+    Reasoning entries are matched by count per message id (a message can carry
+    several reasoning blocks); tool entries by call_id.
+
+    Returns (model_messages, new_entries). model_messages IS the input list:
+    the model-facing copy is the stored copy, which is the whole point.
     """
-    model_messages: list[dict] = []
     entries: list[dict] = []
     next_entry_id = base_entry_id
-    # Bytes actually spent by outputs kept in full inside the tool window. The window is a
-    # count, so without a running total the largest outputs in it are unbounded.
-    window_used = 0
+    lookup = journal_lookup or {}
+    _max_chars = int(tool_output_max_chars)
 
-    assistant_positions = [i for i, m in enumerate(messages) if m.get("role") == "assistant"]
-    if assistant_positions:
-        # Positions inside the window: the last N assistant messages.
-        # 0 means unlimited: keep every reasoning block. The old max(1, N) turned 0 into 1, so
-        # "no journal" still journaled all but the newest.
-        _rw = int(reasoning_window)
-        first_kept = (
-            assistant_positions[0]
-            if _rw <= 0
-            else assistant_positions[max(0, len(assistant_positions) - _rw)]
-        )
-    else:
-        first_kept = -1
-
-    # Tool outputs are windowed the same way: the last N of them stay in full, counted
-    # from the end, not from the start. Counting from the start would journal the oldest
-    # turn forever while the newest one always stayed, which is backwards.
-    tool_output_slots = []
-    for i, m in enumerate(messages):
-        if not isinstance(m.get("output"), list):
+    assistant_positions = [i for i, m in enumerate(messages or []) if m.get('role') == 'assistant']
+    for i, message in enumerate(messages or []):
+        if message.get('role') != 'assistant':
             continue
-        for j, item in enumerate(m["output"]):
-            if isinstance(item, dict) and item.get("type") == "function_call_output":
-                tool_output_slots.append((i, j))
-    # Same rule: 0 keeps every tool output rather than only the newest.
-    _tw = int(tool_output_window)
-    if not tool_output_slots:
-        first_kept_tool = None
-    elif _tw <= 0:
-        first_kept_tool = tool_output_slots[0]
-    else:
-        first_kept_tool = tool_output_slots[max(0, len(tool_output_slots) - _tw)]
-
-    for i, message in enumerate(messages):
-        role = message.get("role")
-        output = message.get("output")
-
-        if not isinstance(output, list) or role != "assistant":
-            model_messages.append(message)
+        output = message.get('output')
+        if not isinstance(output, list):
             continue
 
-        copy = dict(message)
-        new_output = []
-        reasoning_in_window = i >= first_kept
-        turn_number = assistant_positions.index(i) + 1 if i in assistant_positions else len(assistant_positions)
+        message_id = message.get('id')
+        turn_number = assistant_positions.index(i) + 1
+        held = lookup.get(message_id, [])
 
-        for pos, item in enumerate(output):
+        # Reasoning entries already on disk for this message, matched by count.
+        # The lookup cannot match by content (it stores id/kind/call_id only),
+        # and items are walked in order every time, so "the first N are held"
+        # is the honest idempotency rule for a log that appends in order.
+        journaled_reasoning = len([e for e in held if e['kind'] == 'reasoning'])
+        seen_reasoning = 0
+
+        for item in output:
             if not isinstance(item, dict):
-                new_output.append(item)
                 continue
+            item_type = item.get('type')
 
-            item_type = item.get("type")
-
-            if item_type == "reasoning":
+            if item_type == 'reasoning':
                 text = extract_reasoning_text(item)
-                if text:
-                    if reasoning_in_window:
-                        new_output.append(item)
-                        continue
-                    if journal_lookup:
-                        already = [e for e in journal_lookup.get(message.get("id"), []) if e["kind"] == "reasoning"]
-                        if already:
-                            # Idempotency. partition runs every turn, so a turn already in the
-                            # journal must not append again. The model-facing copy still gets
-                            # the pointer, not the full text, otherwise the window silently
-                            # stops applying to older turns.
-                            new_output.append(
-                                _reasoning_pointer(already[0]["id"], "reasoning", turn_number, summarise(text), len(text))
-                            )
-                        else:
-                            next_entry_id += 1
-                            entries.append(
-                                {
-                                    "id": next_entry_id,
-                                    "chat_id": chat_id,
-                                    "turn": turn_number,
-                                    "message_id": message.get("id"),
-                                    "kind": "reasoning",
-                                    "ts": datetime.now(timezone.utc).isoformat(),
-                                    "summary": summarise(text),
-                                    "text": text,
-                                }
-                            )
-                            new_output.append(
-                                _reasoning_pointer(next_entry_id, "reasoning", turn_number, summarise(text), len(text))
-                            )
-                        continue
-                    next_entry_id += 1
-                    entries.append(
-                        {
-                            "id": next_entry_id,
-                            "chat_id": chat_id,
-                            "turn": turn_number,
-                            "message_id": message.get("id"),
-                            "kind": "reasoning",
-                            "ts": datetime.now(timezone.utc).isoformat(),
-                            "summary": summarise(text),
-                            "text": text,
-                        }
-                    )
-                    new_output.append(
-                        _reasoning_pointer(next_entry_id, "reasoning", turn_number, summarise(text), len(text))
-                    )
-                else:
-                    new_output.append(item)
-                continue
-
-            if item_type == "function_call_output":
-                text = extract_tool_output_text(item)
-                # Pairing is preserved either way, because call_id is untouched. Two ceilings
-                # apply now: a per-item ceiling, and a total for the window. Before this the
-                # window bounded count only, so an in-window body of any size stayed verbatim,
-                # which is how a single output reached 928 KB in stored history.
-                inside_tool_window = first_kept_tool is not None and (i, pos) >= first_kept_tool
-                # A cap of 0 means no cap, not "everything is oversized".
-                _max_chars = int(tool_output_max_chars)
-                _max_total = int(tool_output_window_max_chars)
-                oversized = _max_chars > 0 and len(text) > _max_chars
-                over_budget = (
-                    inside_tool_window
-                    and _max_total > 0
-                    and window_used + len(text) > _max_total
-                )
-                if not (oversized or over_budget):
-                    if inside_tool_window:
-                        window_used += len(text)
-                    new_output.append(item)
+                seen_reasoning += 1
+                if not text or seen_reasoning <= journaled_reasoning:
                     continue
-
-                already = [
-                    e
-                    for e in (journal_lookup or {}).get(message.get("id"), [])
-                    if e["kind"] == "tool_output" and e.get("call_id") == item.get("call_id")
-                ]
-                if already:
-                    entry_id = already[0]["id"]
-                else:
-                    next_entry_id += 1
-                    entry_id = next_entry_id
-                    entries.append(
-                        {
-                            "id": entry_id,
-                            "chat_id": chat_id,
-                            "turn": turn_number,
-                            "message_id": message.get("id"),
-                            "kind": "tool_output",
-                            "call_id": item.get("call_id"),
-                            "ts": datetime.now(timezone.utc).isoformat(),
-                            "summary": summarise(text),
-                            "text": text,
-                        }
-                    )
-
-                ptr = _pointer(entry_id, "tool_output", turn_number, summarise(text), len(text))
-                if inside_tool_window:
-                    # The pointer has to name text that is actually stored, which is why an
-                    # in-window output is journalled too. The model copy keeps the
-                    # function_call_output shape with a clipped excerpt, so pairing survives and
-                    # the item stays bounded.
-                    body = f"{ptr}\n{text[:tool_output_max_chars]}..."
-                    window_used += len(body)
-                else:
-                    # Pointer only, no excerpt: it is outside the window, so the window budget
-                    # does not carry it and an excerpt would re-add up to max_chars per stale
-                    # output for no benefit.
-                    body = ptr
-                # The function_call_output shape is kept for BOTH cases. The old out-of-window
-                # branch replaced the output with a bare `message` item carrying the pointer,
-                # which did two kinds of damage: it put the pointer in the assistant CONTENT
-                # channel, where the model copied it back out as a reply (the stray
-                # "[journal turn ...]" messages), and it left the function_call without its
-                # paired result. A tool pointer belongs in the tool-result channel either way.
-                new_output.append(
+                next_entry_id += 1
+                entries.append(
                     {
-                        "type": "function_call_output",
-                        "call_id": item.get("call_id"),
-                        "output": [{"type": "input_text", "text": body}],
+                        'id': next_entry_id,
+                        'chat_id': chat_id,
+                        'turn': turn_number,
+                        'message_id': message_id,
+                        'kind': 'reasoning',
+                        'ts': datetime.now(timezone.utc).isoformat(),
+                        'summary': summarise(text),
+                        'text': text,
                     }
                 )
                 continue
 
-            new_output.append(item)
+            if item_type == 'function_call_output':
+                text = extract_tool_output_text(item)
+                # Log-only threshold: every output already lives in the chat
+                # record, so the journal only mirrors the large ones, the ones
+                # a context-shedding pass might later drop from the prompt.
+                if not text or (_max_chars > 0 and len(text) <= _max_chars):
+                    continue
+                already = [
+                    e
+                    for e in held
+                    if e['kind'] == 'tool_output' and e.get('call_id') == item.get('call_id')
+                ]
+                if already:
+                    continue
+                next_entry_id += 1
+                entries.append(
+                    {
+                        'id': next_entry_id,
+                        'chat_id': chat_id,
+                        'turn': turn_number,
+                        'message_id': message_id,
+                        'kind': 'tool_output',
+                        'call_id': item.get('call_id'),
+                        'ts': datetime.now(timezone.utc).isoformat(),
+                        'summary': summarise(text),
+                        'text': text,
+                    }
+                )
+                continue
 
-        copy["output"] = new_output
-        model_messages.append(copy)
-
-    return model_messages, entries
+    return messages, entries
 
 
 def render_markdown(entries: list[dict], chat_id: str, title: str = "") -> str:

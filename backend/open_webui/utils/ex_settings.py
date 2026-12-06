@@ -186,7 +186,11 @@ DEFAULTS = {
     "shedFeedBackReasoning": True,  # the most recent reasoning block returns verbatim
     "shedReasoningChars": 2000,      # cap on that one block, not on the chat
     "reasoningFiles": True,        # one file per reasoning block, addressed by id
-    "reasoningOnDemand": True,     # ids are attached to sections so a block can be pulled back
+    # Off by default: this used to attach a reasoning index block to the prompt tail EVERY turn,
+    # which mutated the tail constantly and handed the model a wall of ids and excerpts to
+    # imitate. The journal is a log now; recovery is pull-based (ex_journal tools, or the
+    # turn-loss readback in ex_wiring). The setting stays for anyone who wants the old behavior.
+    "reasoningOnDemand": False,
     "reasoningExcerptChars": 160,  # length of one index line
     "rolloverCarryOnce": True,     # a carry pointer is consumed the first time a new chat reads it
     # Engine status, read from the log the launcher already writes. The figure is the engine's own and

@@ -500,7 +500,16 @@ def convert_output_to_messages(
             for part in content_parts:
                 if part.get('type') == 'output_text':
                     text += part.get('text', '')
-            if text:
+            # A journal pointer that leaked into a stored message (the model
+            # echoed one back when the prompt carried them) is harness text,
+            # not speech. Drop the pointer LINES and keep the real reply that
+            # may follow them in the same item, which is how they were stored.
+            if text.lstrip().startswith('[journal turn'):
+                text = '\n'.join(
+                    line for line in text.splitlines()
+                    if not line.lstrip().startswith('[journal turn')
+                )
+            if text.strip():
                 pending_content.append(text)
 
         elif item_type == 'function_call':
@@ -539,6 +548,15 @@ def convert_output_to_messages(
                     reasoning_text += part.get('text', '')
                 elif 'text' in part:
                     reasoning_text += part.get('text', '')
+
+            # Same scrub as the message branch: pointer LINES that were echoed
+            # into a stored reasoning item (while the prompt carried them) must
+            # not ride the reasoning_content replay back into the model's head.
+            if reasoning_text.lstrip().startswith('[journal turn'):
+                reasoning_text = '\n'.join(
+                    line for line in reasoning_text.splitlines()
+                    if not line.lstrip().startswith('[journal turn')
+                )
 
             if reasoning_text:
                 if reasoning_format == 'think_tags':

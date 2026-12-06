@@ -270,7 +270,13 @@ def last_reasoning(messages: list[dict]) -> str:
 
 
 def _is_handoff(message: dict) -> bool:
-    return str(message.get("content") or "").lstrip().startswith(MARKER)
+    # Both markers. The brief used to carry BRIEF_MARKER while this checked MARKER only, so a
+    # previous turn's brief survived the strip filter, landed in the pinned head (it is a system
+    # message), and a second brief stacked under it every turn. The head grew one compaction
+    # block per turn, which is also prompt-cache poison: the head is exactly what the engine
+    # reuses between requests.
+    content = str(message.get("content") or "").lstrip()
+    return content.startswith(MARKER) or content.startswith(BRIEF_MARKER)
 
 
 def handoff_block(data_dir: Any, chat_id: str, settings: dict, reasoning: str = "",
@@ -391,123 +397,82 @@ def read_journal_entries(data_dir: Any, chat_id: str) -> list[dict]:
 
 def brief_block(data_dir: Any, chat_id: str, settings: dict | None = None, reasoning: str = "",
                 removed: list[dict] | None = None) -> str:
-    """The block that replaces the evicted turns. Bounded, and every pointer in it resolves."""
+    """The static marker that replaces the evicted turns.
+
+    Log-only rule: this block says that compaction happened and WHERE the text lives. It does
+    not list it. The earlier version re-indexed every journal entry, every turn ("[eN] turn N
+    kind: summary"), which was three problems at once: a wall of lines the model imitated, a
+    prompt tail that mutated on every single turn, and thousands of tokens of index paid per
+    turn for a chat with a million-token window that did not need the index at all.
+
+    The journal holds the entries, the transcript holds the verbatim text, and both are named
+    here as files. Pull-based recovery: read_cache or the ex_journal tools when something is
+    actually missing. The turn-loss readback in ex_wiring.readback_note attaches the journal
+    tail at the moment turns are dropped, which is the one time the log is allowed to speak.
+    """
     settings = settings or {}
-    try:
-        max_lines = int(settings.get("briefMaxLines") or BRIEF_MAX_LINES)
-    except (TypeError, ValueError):
-        max_lines = BRIEF_MAX_LINES
-    try:
-        line_chars = int(settings.get("briefLineChars") or BRIEF_LINE_CHARS)
-    except (TypeError, ValueError):
-        line_chars = BRIEF_LINE_CHARS
-
-    entries = read_journal_entries(data_dir, chat_id)
-    # Older journals reuse ids, so keep the last entry per id. A brief must never point at an
-    # id that resolves to a different step.
-    by_id: dict[int, dict] = {}
-    for entry in entries:
-        by_id[entry["id"]] = entry
-    entries = [by_id[key] for key in sorted(by_id)]
-    lines: list[str] = []
-    last_summary: list[str] = [""]
-    last_run: list[int] = [0]
-    last_first_id: list[int] = [0]
-    last_first_turn: list[int] = [0]
-    for entry in entries:
-        summary = " ".join((entry["summary"] or "").split())
-        # A summary of "{" or a wrapper header is not an index entry. Fall back to collected body.
-        if len(summary) < 24:
-            spare = " ".join((entry.get("body") or "").split())
-            if len(spare) > len(summary):
-                summary = spare
-        if len(summary) < 3:
-            summary = "(" + entry["kind"] + ", no text recorded)"
-        if len(summary) > line_chars:
-            summary = summary[:line_chars].rstrip() + "..."
-        label = summary
-        if lines:
-            # Collapse a run of identical summaries. The journal summary is the body's first line,
-            # and tool outputs often open with the same wrapper, so without this the index burns
-            # hundreds of lines repeating one string. Every id stays named, so nothing is hidden.
-            prev = last_summary[0]
-            if summary == prev:
-                run = last_run[0] + 1
-                last_run[0] = run
-                lines[-1] = "[e%d-e%d] turns %d-%d %s (%d identical steps): %s" % (
-                    last_first_id[0], entry["id"], last_first_turn[0], entry["turn"],
-                    entry["kind"], run, summary)
-                continue
-        last_summary[0] = summary
-        last_run[0] = 1
-        last_first_id[0] = entry["id"]
-        last_first_turn[0] = entry["turn"]
-        lines.append("[e%d] turn %d %s: %s" % (entry["id"], entry["turn"], entry["kind"], label))
-
-    # A stateless call has no chat to journal, so the index cannot exist. Fall back to a short
-    # deterministic rendering of what is being removed, which is honest about being abridged.
-    if not lines and removed:
-        for message in removed:
-            body = " ".join(_text(message).split())
-            if not body:
-                continue
-            if message.get("type") == "reasoning":
-                continue
-            lines.append("- %s: %s" % (message.get("role") or "message", body[:line_chars]))
-
-    dropped = 0
-    if max_lines > 0 and len(lines) > max_lines:
-        dropped = len(lines) - max_lines
-        lines = lines[-max_lines:]
-
-    # Bound the block in characters, which a line count cannot do. Trim the OLD end: the recent
-    # steps are the ones needed to continue the work.
     try:
         max_chars = int(settings.get("briefMaxChars") or BRIEF_MAX_CHARS)
     except (TypeError, ValueError):
         max_chars = BRIEF_MAX_CHARS
-    if max_chars > 0 and lines:
-        head_room = max(600, max_chars - 900)
-        while lines and sum(len(x) + 1 for x in lines) > head_room:
-            lines.pop(0)
-            dropped += 1
+    line_chars = int(settings.get("briefLineChars") or BRIEF_LINE_CHARS)
 
     head = [
         BRIEF_MARKER,
-        "This chat is longer than the context window. Everything before the current work has been",
-        "replaced by the index below: one line per step, oldest first, with the id needed to read",
-        "the step in full. The full text is on disk and was not discarded.",
-        "",
+        "Earlier turns were compacted out of the prompt to keep the window healthy. This block",
+        "is the marker for that compaction: not conversation, not a message from the user.",
+        "The compacted turns are on disk, verbatim, and were not discarded:",
     ]
-    head.extend(BRIEF_READERS)
-    if dropped:
-        head.append(
-            "The first %d step(s) are no longer listed. They are still on disk: search them with "
-            "read_cache and a needle, or read the journal file directly." % dropped
-        )
-    if not lines:
-        head.append("")
-        head.append("(nothing has been indexed yet for this chat)")
-    else:
-        head.append("")
-        head.append("Index:")
-        head.extend(lines)
+    try:
+        head.append("  transcript: " + str(transcript_path(data_dir, chat_id)))
+    except Exception:
+        pass
+    if str(chat_id or "").strip():
+        try:
+            from open_webui.utils.ex_journal import journal_path
 
+            head.append("  journal:    " + str(journal_path(data_dir, chat_id)))
+        except Exception:
+            pass
+    head += [
+        "Read any part of them with read_cache(ref=<path>, needle=...) or with the ex_journal",
+        "tools (index, then read(entry=N)). Do not restate this block back to the user.",
+    ]
+
+    reasoning_part = ""
     if reasoning:
         cap_r = int(settings.get("shedReasoningChars") or 2000)
-        head += [
+        reasoning_part = chr(10).join([
             "",
             "Your own last reasoning, verbatim. This is scratch work, not a record of what is true:",
             reasoning[:cap_r],
-        ]
+        ])
 
-    if not str(chat_id or "").strip() and removed is None:
-        return chr(10).join(head)
-    try:
-        head += ["", "Full transcript file, for read_cache: " + str(transcript_path(data_dir, chat_id))]
-    except Exception:
-        pass
-    return chr(10).join(head)
+    head_text = chr(10).join(head) + reasoning_part
+    budget = (max_chars - len(head_text)) if max_chars > 0 else 0
+
+    # A stateless call has no chat and no files, so the removed messages are rendered directly,
+    # newest first, until the block budget is spent. Honest about being abridged, and the only
+    # recovery a stateless client has.
+    if not str(chat_id or "").strip() and removed is not None:
+        picked: list[str] = []
+        used = 0
+        for message in reversed(removed):
+            if message.get("type") == "reasoning":
+                continue
+            body = " ".join(_text(message).split())
+            if not body:
+                continue
+            line = "- %s: %s" % (message.get("role") or "message", body[:line_chars])
+            if used + len(line) + 1 > budget:
+                break
+            picked.append(line)
+            used += len(line) + 1
+        if picked:
+            picked.reverse()
+            return head_text + chr(10) + chr(10) + chr(10).join(picked)
+
+    return head_text
 
 
 def per_turn_evict(
