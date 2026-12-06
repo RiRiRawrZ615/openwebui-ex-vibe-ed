@@ -8,6 +8,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- Fork section. Entries below this marker describe upstream Open WebUI, not this build. -->
 
 
+## [1.2.0-rc10] - 2026-12-06
+
+Long turns stop crawling the client, journal pointers stop leaking into replies, and inline
+code is readable again in themed dark mode.
+
+### Fixed
+
+- **Journal pointers leaked into the reply stream.** The reasoning window emitted its
+  `[journal turn N ...]` pointers as `message`-type output items, so
+  `convert_output_to_messages` placed them in the assistant CONTENT channel and the model
+  copied the pattern back out as replies: 38 stored assistant messages across ~20 chats
+  carried a raw pointer as content or output. Reasoning pointers now emit as reasoning
+  items, which flow through the reasoning channel (`reasoning_content` for llama.cpp
+  providers and skipped when the format is none), and out-of-window oversized tool outputs
+  keep the `function_call_output` shape with a pointer-only body, which also restores the
+  call/result pairing the bare message item broke.
+- **The client crawled on really long turns while the engine ran full speed.** Three
+  per-token costs stacked: the message component deep-cloned the whole streaming message on
+  every socket event and fell through to a deep `equal()` for done messages; the window
+  token estimate JSON.stringify'd every message's output on every message component per
+  event; and `buildOutputDisplayItems` rebuilt every display item per event (HTML-encoding
+  all tool arguments, fresh attribute objects remounting every tool row), with the activity
+  group's id changing whenever an item was added. Live messages now alias the store object,
+  the window estimate is gated to the live message on a one-second throttle, the display
+  builder memoizes per item through a WeakMap keyed on item identity, paired result
+  identity, position and thinking mode, and the group id is stable.
+- **Inline code was invisible in themed dark.** The theme remapped `--color-gray-200` to a
+  dark navy so Tailwind's universal default border color would paint blue hairlines, but
+  gray-200 is also a TEXT token: `.codespan:is(.dark *)` pairs it with gray-800 for inline
+  code and `.dark .office-preview` uses it for text, putting dark text on dark navy at
+  about 1.5:1. The border default now reads `var(--owv-border, ...)` which the theme sets
+  on its own, and gray-200 goes back to being a lightness-ramp step.
+
+### Added
+
+- Server-side sid trust and session activity renewal, so a quiet tab is no longer force-
+  removed from its chat room while still connected.
+- The engine's per-request summary line (prompt tokens, cache reuse, prefill and decode
+  rates) is parsed, so the status row is not dark on logs that carry nothing but that line.
+- A `chat:active` refresh merges instead of replacing history, removing the snap-back
+  mid-reply when a turn finished on another device.
+- `bili` installs from the rpm-vendored tarball and runs under node, so an offline install
+  gets context compression instead of silently losing it.
+
+
 ## [1.2.0-rc7] - 2026-11-28
 
 Auth-disabled deployments can log in again, and the launcher is offline-first at the process
