@@ -49,6 +49,16 @@ DONE_TOKENS = re.compile(rf"^({NUM}) tokens in")
 
 PHASES = ("thinking", "answering", "writing a tool call", "reading the prompt", "done")
 
+# The engine's per-request summary line. Not prefixed with [strata], and since the wiring stopped
+# piping the tmux pane into a file it is the only line the log actually carries. It also knows more
+# than a pane line does: the whole prompt size, how much of it the prompt cache reused, and the
+# prefill and decode rates kept apart. Eight groups, in order.
+SERVE_PROMPT = re.compile(
+    rf"prompt\s+({NUM})\s+tokens\s*=\s*({NUM})\s+reused\s*\+\s*({NUM})\s+read\s+in\s+({NUM})\s*ms"
+    rf"\s*\(\s*({NUM})\s*tok/s\s*\)\s*,\s*({NUM})\s+generated\s+in\s+({NUM})\s*ms"
+    rf"\s*\(\s*({NUM})\s*tok/s\s*\)"
+)
+
 
 def normalise_number(text: str) -> int | float | None:
     text = str(text or "").replace(",", "")
@@ -65,6 +75,33 @@ def parse_line(line: str) -> dict | None:
     than inferred: a cancelled turn prints (no speed), and an ETA from a missing speed would be a
     fabricated number."""
     line = str(line or "").strip()
+
+    # Summary line first. Without this branch read_status found nothing in 400 lines and the row
+    # went dark while the log was still being written, because every line in it failed the
+    # "[strata] " test below.
+    serve = SERVE_PROMPT.search(line)
+    if serve:
+        (prompt_total, reused, read, prefill_ms, prefill_tps,
+         generated, gen_ms, decode_tps) = (normalise_number(g) for g in serve.groups())
+        return {
+            "phase": "answering",
+            "tool": "",
+            "tokens": generated,
+            # The full prompt is the window figure. reused and read answer a different question,
+            # how much of it the prompt cache still had to compute, so they get their own fields.
+            "prompt_tokens": prompt_total,
+            "budget": None,
+            # Decode rate, not the prefill rate that SPEED.search would have found first.
+            "speed": decode_tps,
+            "no_speed": decode_tps is None,
+            "elapsed": round(gen_ms / 1000.0, 1) if gen_ms else None,
+            "prompt_reused": reused,
+            "prompt_read": read,
+            "prefill_ms": prefill_ms,
+            "prefill_speed": prefill_tps,
+            "line": line,
+        }
+
     if not line.startswith("[strata] "):
         return None
 

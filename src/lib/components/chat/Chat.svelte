@@ -1600,7 +1600,14 @@
 							!$temporaryChatEnabled &&
 							hasPendingAssistantLeaf(event?.message_id ?? null)
 						) {
-							await loadChat();
+							// A refresh merges instead of replacing. mergeChatMessages will not
+							// overwrite a message that is still ours and unfinished while a task
+							// or generation is active, so this recovers a turn that finished on
+							// another device without touching the reply this socket is still
+							// filling. loadChat would replace history, params and the model list
+							// with server state, which is the snap-back mid-reply and the blank
+							// message with nothing on screen to explain it.
+							await refreshChat();
 						}
 						if ($chatId && !$temporaryChatEnabled) {
 							updateLastReadAt($chatId);

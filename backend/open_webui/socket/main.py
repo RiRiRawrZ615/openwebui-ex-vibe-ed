@@ -235,6 +235,60 @@ def get_session_pool_batches():
     return [list(SESSION_POOL.items())]
 
 
+def get_live_local_sids() -> set[str]:
+    """Socket.IO sids this worker still holds open engineio sockets for.
+
+    LOCAL_AUTHENTICATED_SIDS cannot be the source of truth for who is connected:
+    every failed lookup drains it, and a sid that was dropped once is never
+    re-verified, so an open tab can spend the rest of its life untrusted and
+    silently cut off from its own chat room. The library's own sid maps cannot
+    go stale, so they are what this reads.
+    """
+    sids: set[str] = set()
+    try:
+        for eio_sid, sock in list(sio.eio.sockets.items()):
+            # engineio drops a socket from this map itself, but a closing socket can
+            # still be listed for a moment, and a half-closed sid is not worth reading.
+            if getattr(sock, 'closed', False):
+                continue
+            sid = sio.manager.sid_from_eio_sid(eio_sid, '/')
+            if sid:
+                sids.add(sid)
+    except Exception:
+        log.debug('Live socket enumeration failed', exc_info=True)
+    return sids
+
+
+def is_sid_locally_connected(sid: str) -> bool:
+    """True when this worker still has an open engineio socket for sid.
+
+    Mirrors socketio.AsyncServer.get_session's sid -> engineio lookup, which is
+    the call that raises KeyError('Session not found') once the sid is gone.
+    """
+    try:
+        eio_sid = sio.manager.eio_sid_from_sid(sid, '/')
+        if not eio_sid:
+            return False
+        sock = sio.eio.sockets.get(eio_sid)
+        return bool(sock) and not getattr(sock, 'closed', False)
+    except Exception:
+        return False
+
+
+def touch_session_activity(sid: str) -> None:
+    """Renew last_seen_at from the server side.
+
+    Only the client heartbeat renewed it, so a tab that missed heartbeats looked
+    orphaned and was force-removed from its chat room while still connected. The
+    auth sweep runs server-side every 30 seconds and reaches here only for sids
+    that verified, which is the signal a live-but-quiet client cannot fake.
+    """
+    entry = SESSION_POOL.get(sid)
+    if entry is None:
+        return
+    SESSION_POOL[sid] = {**entry, 'last_seen_at': int(time.time())}
+
+
 async def publish_chat_presence(chat_id: str):
     # Room maps only contain this worker's sockets; the session pool spans workers.
     lock = (
@@ -338,7 +392,21 @@ async def periodic_session_pool_cleanup():
                         expired = [
                             sid
                             for sid, entry in batch
-                            if entry and now - entry.get('last_seen_at', 0) > SESSION_POOL_TIMEOUT
+                            if entry
+                            and now - entry.get('last_seen_at', 0) > SESSION_POOL_TIMEOUT
+                            # A stale heartbeat is not evidence of an orphan while the
+                            # socket is still open here: a long turn (compaction adds a
+                            # summary call plus a re-prefill on top of the real one)
+                            # can outlast SESSION_POOL_TIMEOUT with no heartbeat at all,
+                            # and force-leaving the room then cut a connected client out
+                            # of its own stream mid-generation. An open socket gets one
+                            # more window, then is reaped like any other orphan, so a tab
+                            # that stopped answering cannot keep its chat room and its
+                            # presence slot forever.
+                            and (
+                                not is_sid_locally_connected(sid)
+                                or now - entry.get('last_seen_at', 0) > 2 * SESSION_POOL_TIMEOUT
+                            )
                         ]
                         if expired:
                             log.warning('Reaping %d orphaned session(s) from the session pool', len(expired))
@@ -461,34 +529,88 @@ LOCAL_AUTHENTICATED_SIDS: set[str] = set()
 
 
 async def periodic_socket_authentication():
+    """Re-verify authenticated sids and re-trust live sids the set has already lost.
+
+    The lookup used to be destructive: any failure disconnected the sid, so this
+    loop raced the sockets it was inspecting and logged a traceback for the sid it
+    had just disconnected, and a sid drained from the set was never verified again.
+    Reading and reaping are separate now, and heartbeat is the only handler left
+    that drops an unauthenticated socket. A still-open sid that verifies gets its
+    membership and its last_seen_at back on every pass.
+    """
     while True:
         await asyncio.sleep(30)
         await encryption.sweep()
-        for sid in tuple(LOCAL_AUTHENTICATED_SIDS):
-            session_user = await get_socket_session_user(sid)
-            if session_user:
-                from open_webui.socket.comments import revalidate_comment_subscription
+        from open_webui.socket.comments import revalidate_comment_subscription
 
-                try:
-                    await revalidate_comment_subscription(sio, sid, session_user)
-                except Exception:
-                    log.exception('Could not revalidate comment subscription')
+        # Redis-backed room state belongs to other workers too, so only the local
+        # manager can afford enumerating sockets directly.
+        live = get_live_local_sids() if REDIS is None else set()
+        for sid in tuple(LOCAL_AUTHENTICATED_SIDS | live):
+            session_user = await get_socket_session_user(
+                sid, disconnect_on_failure=False, wait_for_disconnect=False
+            )
+            if not session_user:
+                continue
+            LOCAL_AUTHENTICATED_SIDS.add(sid)
+            touch_session_activity(sid)
+            try:
+                await revalidate_comment_subscription(sio, sid, session_user)
+            except KeyError as exc:
+                # The sid vanished mid-sweep: a normal disconnect, not a fault worth
+                # forty traceback lines every thirty seconds.
+                LOCAL_AUTHENTICATED_SIDS.discard(sid)
+                log.debug('Comment revalidation skipped for %s: %s', sid, exc)
+            except Exception:
+                log.exception('Could not revalidate comment subscription')
 
 
-async def get_socket_session_user(sid: str, *, wait_for_disconnect: bool = True) -> dict | None:
-    """Session user from this worker's local Socket.IO store; only locally connected sids are ever looked up."""
+async def get_socket_session_user(
+    sid: str, *, disconnect_on_failure: bool = True, wait_for_disconnect: bool = True
+) -> dict | None:
+    """Session user from this worker's local Socket.IO store; only locally connected sids are looked up.
+
+    Two kinds of failure are kept apart. A missing session means the sid is
+    already gone, so there is nothing to disconnect and the only sensible action
+    is to drop its membership. A session that exists but no longer verifies is an
+    expired token, and that still has to be dropped. Callers that only want to
+    know who a sid belongs to pass disconnect_on_failure=False; the periodic sweep
+    does, because it was disconnecting the sockets it had just read.
+
+    Returns None for an unknown, unauthenticated, or expired session.
+    """
     try:
         session = await sio.get_session(sid)
-        if session.get('user') and await get_verified_user_by_token(session.get('token', ''), REDIS):
-            return session['user']
+    except KeyError:
+        # engineio raises KeyError('Session not found') or KeyError('Session is
+        # disconnected'). Either way the sid is gone: disconnecting it here is the
+        # race that produced the tracebacks, and it buys nothing.
+        LOCAL_AUTHENTICATED_SIDS.discard(sid)
+        return None
     except Exception:
-        log.debug('Socket authentication expired for %s', sid)
+        log.debug('Socket session lookup failed for %s', sid, exc_info=True)
+        LOCAL_AUTHENTICATED_SIDS.discard(sid)
+        if disconnect_on_failure:
+            if wait_for_disconnect:
+                await sio.disconnect(sid)
+            else:
+                # Document handlers hold a lock that disconnect cleanup also needs.
+                sio.start_background_task(sio.disconnect, sid)
+        return None
+
+    if session.get('user') and await get_verified_user_by_token(session.get('token', ''), REDIS):
+        return session['user']
+
+    # The session is here and the token no longer verifies: an expired client, so
+    # membership goes and the socket goes with it, unless the caller is only
+    # reading. is_sid_locally_connected keeps a disconnect call on a dead sid from
+    # raising KeyError inside this function's own cleanup.
     LOCAL_AUTHENTICATED_SIDS.discard(sid)
-    if wait_for_disconnect:
-        await sio.disconnect(sid)
-    else:
-        # Document handlers hold a lock that disconnect cleanup also needs.
-        sio.start_background_task(sio.disconnect, sid)
+    if disconnect_on_failure and is_sid_locally_connected(sid):
+        if wait_for_disconnect:
+            await sio.disconnect(sid)
+        else:
+            sio.start_background_task(sio.disconnect, sid)
     return None
 
 
@@ -516,7 +638,11 @@ def get_session_ids_by_user_ids(user_ids: list[str]) -> list[str]:
 
 
 async def get_user_ids_from_room(room) -> set[str]:
-    users = [await get_socket_session_user(session_id) for session_id in get_session_ids_from_room(room)]
+    # A room census must not disconnect the sessions it is counting.
+    users = [
+        await get_socket_session_user(session_id, disconnect_on_failure=False)
+        for session_id in get_session_ids_from_room(room)
+    ]
     return {user['id'] for user in users if user}
 
 
@@ -604,7 +730,7 @@ async def disconnect_sessions_for_users(user_ids: list[str], *, refresh_access: 
 
 @sio.on('usage')
 async def usage(sid, data):
-    if await get_socket_session_user(sid):
+    if await get_socket_session_user(sid, disconnect_on_failure=False):
         model_id = data['model']
         # Record the timestamp for the last update
         current_time = int(time.time())
@@ -731,6 +857,9 @@ async def refresh_chat_access(chat_id=None):
 
 @sio.on('heartbeat')
 async def heartbeat(sid, data):
+    # The one handler still allowed to close an unauthenticated socket: the client
+    # asked for a renewal and did not get one, so reconnecting is its own recovery.
+    # Everything else that reads a session now refuses instead of disconnecting.
     user = await get_socket_session_user(sid)
     if user:
         SESSION_POOL[sid] = {
@@ -834,7 +963,7 @@ async def channel_events(sid, data):
     event_data = data['data']
     event_type = event_data['type']
 
-    user = await get_socket_session_user(sid)
+    user = await get_socket_session_user(sid, disconnect_on_failure=False)
 
     if not user:
         return
@@ -874,7 +1003,9 @@ async def get_folder_unread_counts(user_id: str) -> dict[str, int]:
 
 @sio.on('events:chat')
 async def chat_events(sid, data):
-    user = await get_socket_session_user(sid)
+    # Authorize without dropping: an unreadable session refuses this one event, it
+    # does not get to end a stream that is still arriving on the same socket.
+    user = await get_socket_session_user(sid, disconnect_on_failure=False)
     if not user:
         return
 
@@ -1356,7 +1487,7 @@ async def yjs_document_leave(sid, data):
 @sio.on('ydoc:awareness:update')
 async def yjs_awareness_update(sid, data):
     """Handle awareness updates (cursors, selections, etc.)"""
-    user = await get_socket_session_user(sid)
+    user = await get_socket_session_user(sid, disconnect_on_failure=False)
     if not user:  # authenticated session required (parity with sibling handlers)
         return
     try:
@@ -1469,8 +1600,10 @@ async def socket_event_handler(event: Any, sid: str, *args: Any) -> None:
     if not isinstance(event, str) or event.count(':') != 2 or not args:
         return
 
-    # The lock keeps arrival order; the sid re-check drops every event after a failed check
-    session_check = asyncio.create_task(get_socket_session_user(sid))
+    # The lock keeps arrival order; the sid re-check drops every event after a failed
+    # check. It refuses traffic, it does not close the socket: a single unreadable
+    # session used to sever a mid-turn stream, and this handler runs on every event.
+    session_check = asyncio.create_task(get_socket_session_user(sid, disconnect_on_failure=False))
     async with SOCKET_EVENT_LOCKS.setdefault(('session', sid), asyncio.Lock()):
         user = await session_check
         if not user or sid not in LOCAL_AUTHENTICATED_SIDS or user.get('id') != event.split(':', 1)[0]:
