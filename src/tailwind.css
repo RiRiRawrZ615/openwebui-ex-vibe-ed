@@ -81,7 +81,11 @@
 	::before,
 	::backdrop,
 	::file-selector-button {
-		border-color: var(--color-gray-200, currentColor);
+		/* The OWV theme sets --owv-border for its navy hairlines. Reading it here keeps the
+   border default out of the gray-200 token, which is also a TEXT token: remapping gray-200
+   to paint borders dark made every dark:text-gray-200 label, and every inline codespan,
+   render dark-on-dark. See the --owv-border block in src/ex_theme.css. */
+		border-color: var(--owv-border, var(--color-gray-200, currentColor));
 	}
 }
 

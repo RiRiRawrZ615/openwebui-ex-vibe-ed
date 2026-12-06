@@ -145,11 +145,17 @@
 	--color-gray-950: oklch(0.16 0.036 254);
 }
 
-/* The universal default border. src/tailwind.css sets
-   `*, ::after, ::before { border-color: var(--color-gray-200) }`, so remapping gray-200 is
-   what turns the app-wide white hairlines blue instead of retinting each one by hand. */
+/* The universal default border. src/tailwind.css reads the default border color through
+   `var(--owv-border, var(--color-gray-200, currentColor))`, so the app-wide white hairlines
+   turn blue here without touching the gray-200 token itself.
+
+   This block used to remap gray-200 directly. gray-200 is also a TEXT token: `.codespan:is(.dark *)`
+   paints inline code with `color: var(--color-gray-200)` on `background: var(--color-gray-800)`,
+   and `.dark .office-preview` uses it for its text. Remapping it to oklch(0.375) put dark text on
+   a dark navy background everywhere those tokens pair: about 1.5:1, invisible. The border default
+   gets its own token, and gray-200 goes back to being a lightness-ramp step like every other gray. */
 .owv-themed.dark {
-	--color-gray-200: oklch(0.375 0.048 254);
+	--owv-border: oklch(0.375 0.048 254);
 }
 
 /* --------------------------------------------------- literal white-alpha utilities
