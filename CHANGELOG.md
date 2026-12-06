@@ -8,6 +8,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- Fork section. Entries below this marker describe upstream Open WebUI, not this build. -->
 
 
+## [1.2.0-rc11] - 2026-12-06
+
+The reasoning journal becomes what it was always supposed to be: a log. Nothing the
+journal holds is placed back into the prompt, and the only time the log speaks is
+the moment turns are actually lost.
+
+### Fixed
+
+- **No more journal pointers in the prompt.** `partition()` replaced out-of-window
+  reasoning and oversized tool results with `[journal turn N ... id=X ...]` pointer
+  lines. In the content channel the model copied them back as replies; in the
+  reasoning channel it began turns by writing pointer-shaped thoughts and stalled
+  mid-tool-call (measured on the sidestory chat: two Thought blocks citing entry ids
+  the chat's journal did not even reach). Out-of-window reasoning now leaves the
+  prompt entirely with no marker; oversized tool results keep the
+  `function_call_output` shape with a static, id-free stub or a clipped excerpt with
+  a static clip marker, so pairing survives and nothing names an entry.
+- **No more per-turn journal index.** The compaction brief re-listed every journal
+  entry every turn, a wall of `[eN]` lines the model imitated and a prompt tail that
+  mutated on every request. It is now a static marker naming the transcript and
+  journal file paths; recovery is pull-based (`read_cache`, `ex_journal__index`,
+  `ex_journal__read`). `reasoningOnDemand` defaults off on backend and frontend.
+- **Turn-loss readback.** The one place the log speaks: when per-turn eviction or a
+  slide actually drops turns, `ex_wiring.readback_note` attaches the newest journal
+  entry summaries once, capped at 12 entries / 3000 chars, labelled as a log excerpt
+  rather than conversation.
+- **Compaction blocks no longer stack.** `_is_handoff` checked only the transcript
+  marker while the brief carried the brief marker, so a previous turn's compaction
+  block survived into the pinned head and a second one stacked under it every turn.
+
+
+
 ## [1.2.0-rc10] - 2026-12-06
 
 Long turns stop crawling the client, journal pointers stop leaking into replies, and inline
