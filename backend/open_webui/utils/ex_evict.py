@@ -18,6 +18,7 @@ what left and the journal can still point at the full text.
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 
 from open_webui.utils.ex_context_window import (
@@ -67,6 +68,17 @@ def evict_to_fit(
         "protected": {"head": head, "tail": tail, "journal": True},
         "policy": "evict_per_turn",
     }
+
+    # Same policy switch as the shaping pass, because this is the backstop the slide calls at the
+    # end of its own eviction. Leaving it ungated meant a single policy change could be undone by
+    # one forgotten caller: the pass would report "verbatim" and this would quietly drop turns.
+    # These two files must never disagree about whether history is allowed to leave a prompt.
+    if str(os.environ.get("EX_OVERFLOW_POLICY", "verbatim")).strip().lower() != "trim":
+        report["policy"] = "verbatim"
+        report["trim_disabled"] = True
+        report["tokens_after"] = messages_tokens(msgs)
+        report["still_over"] = messages_tokens(msgs) > int(budget)
+        return msgs, report
 
     if budget <= 0:
         report["still_over"] = False

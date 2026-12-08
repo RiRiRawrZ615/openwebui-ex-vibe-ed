@@ -53,6 +53,21 @@ DEFAULT_CONTEXT_WINDOW = 262144
 # eviction already keeps it there; a chat that assumes a window it does not have is dead.
 NO_HANDSHAKE_WINDOW = int(os.environ.get("EX_NO_HANDSHAKE_WINDOW", "32768"))
 
+# Overflow policy. This is the switch that decides what happens when a prompt is larger than the
+# window the engine serves.
+#
+#   "verbatim" (default)  the transcript goes out exactly as it is stored. Nothing is stubbed,
+#                         nothing is evicted, no message is rewritten. The report still measures
+#                         honestly and says whether the request fits, so the caller can offer a
+#                         fresh chat instead of silently losing content.
+#   "trim"                the old ladder: stub stale tool output, then drop whole oldest turns.
+#
+# It is verbatim by default because the engines here serve 1M (amd) and 512k (home, nvidia), and a
+# real conversation does not reach that. When a chat does outgrow a window, deleting the middle of
+# it is the worst available answer: the user sees an empty turn and the agent believes the
+# conversation just started. A refusal the user can act on beats a loss they cannot see.
+DEFAULT_OVERFLOW_POLICY = os.environ.get("EX_OVERFLOW_POLICY", "verbatim").strip().lower()
+
 # Room for the reply. A request that fills the window leaves the sampler nowhere to write, so
 # the budget is always ceiling minus this.
 DEFAULT_REPLY_RESERVE = 16384
@@ -678,6 +693,19 @@ def apply_overflow_policy(
         "tokens_after": incoming,
         "over_budget": incoming > budget,
     }
+    settings = settings or {}
+    # Verbatim first, and complete. Whatever the policy is, this dict must carry every key a
+    # caller reads. A version of this function returned early with a short report and no
+    # "tokens_after"; shape_request then raised KeyError on every single request, the middleware
+    # caught it as "shaping failed", and the fallback re-prepended the context blocks at the head.
+    # One missing key cost the whole shaping pass, the tail injection and the prefix cache.
+    policy = str(settings.get("overflowPolicy") or DEFAULT_OVERFLOW_POLICY).lower()
+    if policy != "trim":
+        report["policy"] = "verbatim"
+        report["trim_disabled"] = True
+        report["still_over"] = incoming > budget
+        report["tokens_after"] = incoming
+        return list(messages or []), report
     # trimEnabled is the user-facing switch that means "do not rewrite my transcript". It was
     # declared in DEFAULTS and read NOWHERE on this path, so setting it to False still stubbed
     # every tool result the moment the prompt crossed the budget. Honouring it here is the
@@ -910,6 +938,10 @@ def shape_request(
     report["window"] = resolve_window(window, data_dir)
     report["ceiling"] = detected
     report["ceiling_source"] = source
+    # tokens_after is the one key every consumer needs. If a policy ever returns a report without
+    # it, measure rather than raising: shaping must not be able to fail on bookkeeping.
+    if not isinstance(report.get("tokens_after"), int):
+        report["tokens_after"] = messages_tokens(shaped)
     report["headroom"] = max(0, budget - report["tokens_after"])
     report["percent"] = (
         round((report["tokens_after"] / budget) * 100) if budget > 0 else 0

@@ -133,7 +133,12 @@ def assemble(
                 break
             keep.insert(0, message)
             running += cost
-        history_kept, history_dropped = keep, [m for m in history if m not in keep]
+        # Split by position, not by equality. `[m for m in history if m not in keep]` compares
+        # dicts, so two turns with identical content ("continue", "yes", "ok") were both treated
+        # as kept and the dropped list came back empty for a history that had genuinely been cut.
+        # keep is the suffix of history, in order, so the split is a slice.
+        history_kept = keep
+        history_dropped = history[: len(history) - len(keep)]
         report["history_squeezed"] = len(history_dropped)
     else:
         history_kept, history_dropped = history, []
@@ -156,13 +161,17 @@ def assemble(
             entry_writer(entry)
             report["journal_ids"].append(n)
 
-    forced_fresh = bool(fresh_turn) or (
-        history_kept
-        and remaining > 0
-        and sum(estimate_tokens(_block_text(m)) for m in history_kept)
-        <= int(remaining * HISTORY_DANGER_FRACTION)
-    )
-    report["history_below_danger"] = forced_fresh
+    # fresh_turn is an explicit request from the caller, or the consequence of history actually
+    # having been squeezed away. It is never an inference drawn from history being small.
+    #
+    # The condition that used to live here fired when the *kept* history cost less than 15% of the
+    # remaining budget, which is the definition of a healthy chat: a 5k-token conversation against
+    # a 1M window satisfied it, history was then discarded entirely, and the model was handed a
+    # handoff block that says the conversation is new. That is the exact amnesia this module exists
+    # to prevent, and it was one boolean away from firing on every ordinary turn.
+    forced_fresh = bool(fresh_turn) or bool(history_dropped)
+    report["fresh_turn_forced"] = forced_fresh
+    report["history_squeezed_away"] = bool(history_dropped)
 
     out: list[dict] = []
     for name in BLOCK_ORDER:

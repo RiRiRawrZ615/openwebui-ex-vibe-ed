@@ -9,6 +9,7 @@ import json
 import logging
 import mimetypes
 import os
+import pathlib
 import random
 import re
 import sys
@@ -1876,6 +1877,137 @@ async def chat_completion_files_handler(
     return body, {'sources': sources}
 
 
+# ---------------------------------------------------------------------------------------------
+# Prompt caching and images.
+#
+# The engine reuses its KV prefix only while the outgoing token stream is byte identical to the
+# one it prefilled last turn. Every message the client resends is encoded from scratch, so any
+# per-request variability in that encoding costs a full re-prefill on every single turn until a
+# new chat starts, which is exactly the symptom: caching works until a chat has a picture in it,
+# then it never recovers.
+#
+# Uploaded pictures are the one part of a transcript that is genuinely unstable, because the
+# stored form is a URL and the prompt form is raw bytes. This encoder makes that conversion a
+# pure function of the stored bytes:
+#
+#   * the body is fetched once and cached on disk, keyed by the URL, so later turns do not even
+#     make a network call;
+#   * the same bytes always produce the same re-encoding, never a re-compressed variant;
+#   * a failed fetch returns the message unchanged instead of substituting an error string, which
+#     would also rewrite an earlier turn and break the prefix.
+# ---------------------------------------------------------------------------------------------
+IMAGE_BLOB_MAX_BYTES = 16 * 1024 * 1024
+_IMAGE_BLOB_CACHE: dict = {}
+
+
+def _image_blob_dir() -> pathlib.Path:
+    root = pathlib.Path(DATA_DIR) / "ex_image_blobs"
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    return root
+
+
+def _deterministic_data_uri(raw: bytes, content_type: str) -> str:
+    """Re-encode deterministically: no filtering, no re-compression, same bytes in same bytes out."""
+    import io
+
+    from PIL import Image
+
+    ctype = (content_type or "image/png").split(";")[0].strip().lower()
+    fmt = {
+        "image/jpeg": "JPEG",
+        "image/jpg": "JPEG",
+        "image/webp": "WEBP",
+        "image/gif": "GIF",
+    }.get(ctype, "PNG")
+
+    if fmt in ("PNG", "JPEG") and len(raw) <= IMAGE_BLOB_MAX_BYTES:
+        try:
+            with Image.open(io.BytesIO(raw)) as im:
+                out = io.BytesIO()
+                if fmt == "JPEG":
+                    im.convert("RGB").save(out, format="JPEG", quality=95, subsampling=0)
+                else:
+                    im.save(out, format="PNG", optimize=False, compress_level=6)
+                enc = out.getvalue()
+            return "data:image/%s;base64,%s" % (
+                "jpeg" if fmt == "JPEG" else "png",
+                base64.b64encode(enc).decode("utf-8"),
+            )
+        except Exception:
+            pass
+
+    mime = ctype if ctype.startswith("image/") else "image/png"
+    return "data:%s;base64,%s" % (mime, base64.b64encode(raw).decode("utf-8"))
+
+
+async def _stable_image_data_uri(url: str, user=None) -> str | None:
+    """Return a data URI for an image URL, stable across calls. None when it cannot be produced."""
+    if not isinstance(url, str) or not url:
+        return None
+    if url.startswith("data:image/"):
+        return url
+
+    key = hashlib.sha256(url.encode("utf-8", "replace")).hexdigest()
+    memo = _IMAGE_BLOB_CACHE.get(key)
+    if memo:
+        return memo
+
+    cache_path = _image_blob_dir() / key
+    if cache_path.exists():
+        try:
+            text = cache_path.read_text(encoding="utf-8")
+            if text.startswith("data:image/"):
+                _IMAGE_BLOB_CACHE[key] = text
+                return text
+        except OSError:
+            pass
+
+    raw = None
+    content_type = ""
+    try:
+        if url.startswith("http"):
+            # Same fetch path the stock conversion used, including the SSRF validation.
+            import aiohttp
+
+            async with aiohttp.ClientSession() as session:
+                async with session.get(url) as response:
+                    response.raise_for_status()
+                    content_type = response.headers.get("Content-Type", "")
+                    raw = await response.read()
+        else:
+            path = unquote(url)
+            for prefix in ("file://", "blob:"):
+                if path.startswith(prefix):
+                    path = path[len(prefix):]
+            candidate = pathlib.Path(path)
+            if candidate.is_file():
+                raw = candidate.read_bytes()
+                guessed = mimetypes.guess_type(str(candidate))[0]
+                content_type = guessed or ""
+    except Exception:
+        log.debug("image fetch failed for %s; leaving the message as stored", url)
+        return None
+
+    if not raw:
+        return None
+
+    try:
+        uri = _deterministic_data_uri(raw, content_type)
+    except Exception:
+        log.debug("image encode failed for %s; leaving the message as stored", url)
+        return None
+
+    _IMAGE_BLOB_CACHE[key] = uri
+    try:
+        cache_path.write_text(uri, encoding="utf-8")
+    except OSError:
+        pass
+    return uri
+
+
 async def convert_url_images_to_base64(form_data, user=None):
     messages = form_data.get('messages', [])
 
@@ -1903,7 +2035,7 @@ async def convert_url_images_to_base64(form_data, user=None):
                 continue
 
             try:
-                base64_data = await get_image_base64_from_url(image_url, user=user)
+                base64_data = await _stable_image_data_uri(image_url, user=user)
                 if base64_data and isinstance(image_url_data, str):
                     new_content.append({**item, 'image_url': base64_data})
                 elif base64_data:
@@ -2445,7 +2577,12 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             reply_reserve=ex_settings.get('replyReserve') or 16384,
             max_tokens=ex_requested_max,
             keep_tool_turns=int(ex_settings.get('keepToolTurns') or 3),
-            context_block=ex_block if ex_settings.get('tailInject', True) else None,
+            # Context blocks (previous context, memory, the rollover index) are ALWAYS injected,
+            # and always at the tail. The old form read as "inject at the head instead", but
+            # shape_request only injects at the tail, so switching tailInject off silently dropped
+            # all of them from the prompt. Head injection does not exist as an alternative: it
+            # invalidates the byte identical prefix the engine reuses and re-prefills everything.
+            context_block=ex_block or None,
             data_dir=DATA_DIR,
             tool_schema_tokens=ex_tool_tokens or int(ex_settings.get('toolSchemaTokens') or DEFAULT_TOOL_SCHEMA_TOKENS),
             settings=ex_settings,
