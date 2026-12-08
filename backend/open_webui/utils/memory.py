@@ -10,6 +10,7 @@ from open_webui.models.config import Config
 from open_webui.models.memories import Memories
 from open_webui.utils.access_control import has_permission
 from open_webui.utils.json_codec import JSONCodec
+from open_webui.utils.ex_context_window import tail_insert_index
 from open_webui.utils.misc import add_or_update_system_message, get_content_from_message
 
 log = logging.getLogger(__name__)
@@ -415,13 +416,33 @@ async def add_memory_context(request, form_data: dict, user, model: dict | None 
         context_limit = 2000
 
     messages = form_data['messages']
+
+    # Position: the block is rebuilt from the live memory rows on every request, so it MUST NOT sit
+    # in the system message at the head. Rewriting the head invalidates the byte identical prefix the
+    # engine reuses and forces a full re-prefill of the whole transcript.
+    #
+    # Measured 2026-12-08 on the 1M engine. A turn where the model called update_memory changed two
+    # memory rows, and the very next turn re-read all 52,241 prompt tokens from scratch at roughly
+    # 5 seconds per 8,192 tokens, when only about 945 tokens had actually been added to the prompt.
+    # Every other turn in that session cached normally.
+    #
+    # So: strip any copy left in message 0 (older chats carry one there) and place the fresh block at
+    # the tail, immediately before the newest user turn. That is the only position where a change to
+    # the block invalidates the newest turn and itself, rather than the whole conversation.
     if messages and messages[0].get('role') == 'system':
-        content = messages[0].get('content', '')
-        if isinstance(content, str) and MEMORY_CONTEXT_OPEN in content:
-            start = content.find(MEMORY_CONTEXT_OPEN)
-            end = content.find(MEMORY_CONTEXT_CLOSE, start)
+        head = messages[0].get('content', '')
+        if isinstance(head, str) and MEMORY_CONTEXT_OPEN in head:
+            start = head.find(MEMORY_CONTEXT_OPEN)
+            end = head.find(MEMORY_CONTEXT_CLOSE, start)
             if end != -1:
-                messages[0]['content'] = (content[:start] + content[end + len(MEMORY_CONTEXT_CLOSE) :]).strip()
+                messages[0]['content'] = (head[:start] + head[end + len(MEMORY_CONTEXT_CLOSE) :]).strip()
+    # A block left at the tail by the previous turn is replaced, not stacked. Checked by marker
+    # rather than by prefix, because the marker is what a later pass finds.
+    messages[:] = [
+        message
+        for message in messages
+        if MEMORY_CONTEXT_OPEN not in str(message.get('content', ''))
+    ]
 
     user_parts = [part for part in parts if part.startswith('[User Memory]')]
     context_parts = [part for part in parts if not part.startswith('[User Memory]')]
@@ -435,7 +456,10 @@ async def add_memory_context(request, form_data: dict, user, model: dict | None 
         return form_data
 
     memory_context = f'{MEMORY_CONTEXT_OPEN}\n{rendered}\n{MEMORY_CONTEXT_CLOSE}'
-    form_data['messages'] = add_or_update_system_message(memory_context, messages, append=True)
+    # Tail insertion, before the newest user turn. See the note above: a head write here is what made
+    # a memory update cost a full cold read on the next turn.
+    messages.insert(tail_insert_index(messages), {'role': 'system', 'content': memory_context})
+    form_data['messages'] = messages
     return form_data
 
 
