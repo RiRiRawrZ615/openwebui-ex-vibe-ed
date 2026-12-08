@@ -8,11 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- Fork section. Entries below this marker describe upstream Open WebUI, not this build. -->
 
 
-## [1.2.0-rc11] - 2026-12-06
+## [1.2.0-rc11] - 2026-12-08
 
 The reasoning journal becomes what it was always supposed to be: a log. Nothing the
 journal holds is placed back into the prompt, and the only time the log speaks is
 the moment turns are actually lost.
+
+History also stops being edited: verbatim is now the default overflow policy, and
+anything rebuilt per request lives at the tail of the prompt, where the engine's
+prefix cache can actually reach it.
 
 ### Fixed
 
@@ -37,6 +41,47 @@ the moment turns are actually lost.
 - **Compaction blocks no longer stack.** `_is_handoff` checked only the transcript
   marker while the brief carried the brief marker, so a previous turn's compaction
   block survived into the pinned head and a second one stacked under it every turn.
+- **History is verbatim by default.** A new `overflowPolicy` switch, default
+  `verbatim`, is read by both `apply_overflow_policy` and `ex_evict.evict_to_fit`,
+  so no forgotten caller can quietly resurrect the trim ladder. When a chat
+  outgrows its window the report says so honestly (`over_ceiling`) instead of
+  deleting the middle of the conversation. `EX_OVERFLOW_POLICY=trim` restores the
+  old ladder without a code change.
+- **A missing dictionary key can no longer gut the prompt.** The disabled path of
+  `apply_overflow_policy` returned a report without `tokens_after`, which
+  `shape_request` reads unconditionally one line later, so every request raised a
+  `KeyError` and the middleware fallback re-prepended the context blocks at the
+  head, exactly where the engine's reusable prefix lives. Every return path now
+  builds the same key set, and `shape_request` measures `tokens_after` itself
+  instead of trusting the report.
+- **Healthy small chats are no longer told they are new.** `forced_fresh` fired
+  whenever kept history cost under 15% of the remaining budget, which describes a
+  healthy chat, not a lost one: a 5k conversation against a 1M window had its whole
+  history discarded and a "this is a new conversation" handoff attached. It now
+  fires only when history was actually dropped, and the squeeze splits by position,
+  so identical turns ("continue", "yes") are no longer counted as kept when they
+  were cut.
+- **`tailInject = false` stops silently dropping the context blocks.** The call site
+  implied "inject at the head instead", but `shape_request` only ever injects at
+  the tail, so off meant the previous-context and memory blocks vanished from the
+  prompt. Blocks now always inject at the tail.
+- **Memory writes stop invalidating the prompt head.** `add_memory_context`
+  rebuilt the memory block from live rows on every request and wrote it into
+  message 0, so any memory update between turns forced a full cold re-prefill
+  (measured: 52,241 tokens re-read for ~945 new tokens). The block is now stripped
+  of its stale copy and re-inserted immediately before the newest user turn; the
+  A/B on the live engine went from 0 cached tokens with the block at the head to
+  full prefix reuse with it at the tail.
+- **Attachments stop re-encoding on every request.** `convert_url_images_to_base64`
+  did a fresh network fetch and a fresh re-encode per turn, which broke caching for
+  any chat carrying pictures until a new chat was started. Images are now cached on
+  disk under `DATA_DIR/ex_image_blobs` keyed by `sha256(url)` with deterministic
+  encoding, and a fetch failure returns the message unchanged instead of
+  substituting text into an earlier turn.
+- **The stats row tells the truth.** Backend and frontend share the gate's measured
+  3.4 chars/token calibration (prose and reasoning measured 3.43, tool JSON 2.56;
+  the old `/4` undercounted streamed prose by ~16%), and a stale engine log no
+  longer renders as a live rate.
 
 
 
