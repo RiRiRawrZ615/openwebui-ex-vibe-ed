@@ -47,11 +47,18 @@ export function engineChips(value: EngineStatusResponse | null, settings: Record
 
 	if (!value || !status) return chips;
 
+	// A stale log is not evidence of what the engine is doing now. Rendering its figures as engine,
+	// ctx, or eta chips made a file that stopped updating 20 hours ago look like a live measurement:
+	// the 585 incident, where a dead log's "prompt 46 + 539 generated" summary was shown as the
+	// window fill all evening. The 'log' chip below already reports the staleness, so the measured
+	// chips are suppressed entirely when the log is not live, and only that honest chip renders.
+	const stale = value.live === false;
+
 	// The rate was ungated, so the row always carried both the engine rate and the front-end arrival
 	// rate even when the setting said one of them. Same rule as exStats.ts: this side shows only when
 	// the source is engine or both.
 	const rateSource = settings?.statsTokenSource ?? 'both';
-	if ((rateSource === 'engine' || rateSource === 'both') && status.speed) {
+	if (!stale && (rateSource === 'engine' || rateSource === 'both') && status.speed) {
 		// The log says "reading the prompt"; the row should say what that phase is doing, which is prefill.
 	const shownPhase = status.phase === 'reading the prompt' ? 'prefill' : status.phase;
 	const phase = status.tool ? `${shownPhase} ${status.tool}` : shownPhase;
@@ -60,7 +67,7 @@ export function engineChips(value: EngineStatusResponse | null, settings: Record
 			value: `${status.speed} tok/s`,
 			title: `Engine's own rate from its log, during ${phase}. Not the measured arrival rate`
 		});
-	} else if (status.no_speed) {
+	} else if (!stale && status.no_speed) {
 		chips.push({ label: 'engine', value: 'no speed', title: 'The log line for this turn carries no speed, so no rate is inferred from it' });
 	}
 
@@ -68,7 +75,7 @@ export function engineChips(value: EngineStatusResponse | null, settings: Record
 	// counters on the row, so it shows only when the row is set to engine or both. The other one is the
 	// front-end arrival count in exStats.ts, and the two are not the same measurement.
 	const source = settings?.statsTokenSource ?? 'both';
-	if (source === 'engine' || source === 'both') {
+	if (!stale && (source === 'engine' || source === 'both')) {
 		const fill = value.fill;
 		if (fill?.fill && fill.window) {
 			// The window fill, which only grows across a chat. That is what makes it a window
@@ -87,7 +94,7 @@ export function engineChips(value: EngineStatusResponse | null, settings: Record
 		}
 	}
 
-	if (settings?.engineStatusEta && value?.eta?.seconds) {
+	if (!stale && settings?.engineStatusEta && value?.eta?.seconds) {
 		chips.push({
 			label: 'eta',
 			value: `${value.eta.seconds} s`,

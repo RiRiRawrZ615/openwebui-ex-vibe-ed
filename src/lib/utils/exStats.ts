@@ -165,7 +165,13 @@ export class ArrivalRate {
 		const span = now - first.at;
 		if (span <= 0) return 0;
 		const tokens = this.samples.reduce((sum, s) => sum + s.tokens, 0);
-		return (tokens / span) * 1000;
+		// A burst of one or two chunks over a few hundred milliseconds is not a rate: dividing by
+		// the short span reported 90-100+ tok/s against an engine decoding at ~70, the phantom
+		// figures on the row that did not match tail-eng. The denominator is floored at the
+		// reporting window so the chip reads a sustained rate over at least this span; steady
+		// streaming already produces spans inside the window and is unaffected.
+		const floored = Math.max(span, WINDOW_MS);
+		return (tokens / floored) * 1000;
 	}
 }
 

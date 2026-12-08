@@ -307,10 +307,15 @@
 
 	// The window fill, from the engine's request size, falling back to the message estimate only when
 	// nothing else is known. Held across the chat so it grows rather than resetting each turn.
+	// A stale engine log must not feed the window chip. The 585 incident: the row kept rendering a
+	// dead log's last request size as the window fill for hours after the engine moved on, because
+	// only the buried 'log' age chip knew the file was stale. When the log is not live, the engine
+	// figures are dropped here and the window falls back to the live message-list estimate.
+	$: engineLive = engineValue?.live !== false;
 	$: exWindowInfo = windowFill(
-		engineValue?.status,
+		engineLive ? engineValue?.status : null,
 		engineValue?.ceiling?.value ?? null,
-		engineValue?.last_prefill ?? null,
+		engineLive ? engineValue?.last_prefill ?? null : null,
 		exWindowTokens
 	);
 

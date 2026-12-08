@@ -7,6 +7,14 @@ type ContextMessage = {
 	info?: { usage?: Record<string, unknown> };
 };
 
+// Calibrated against the model's own vocabulary on 2026-12-07 with the backend's exact
+// tokenizer (utils/ex_tokenizer.py): prose and reasoning measured 3.43 chars/token, tool
+// JSON 2.56. The old /4 undercounted streamed prose by ~16% against the engine's own count,
+// which is why the live tok chip never matched tail-eng. 3.4 is the closest single ratio to
+// both measured shapes (the gate's historical constant, and still closer to JSON's 2.56 than
+// 4 was). Mirror of estimate_tokens in backend/open_webui/utils/ex_stats.py; change together.
+const CHARS_PER_TOKEN = 3.4;
+
 export const estimateTokens = (value: unknown): number => {
 	if (value === null || value === undefined || value === '') return 0;
 	if (typeof value !== 'string') {
@@ -16,7 +24,7 @@ export const estimateTokens = (value: unknown): number => {
 			value = String(value);
 		}
 	}
-	return Math.max(1, Math.floor(String(value).length / 4));
+	return Math.max(1, Math.floor(String(value).length / CHARS_PER_TOKEN));
 };
 
 export const estimateMessagesTokens = (messages: ContextMessage[]): number =>

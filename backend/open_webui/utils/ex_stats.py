@@ -27,11 +27,19 @@ def _num(v) -> float | None:
         return None
 
 
+# Calibrated against the model's own vocabulary on 2026-12-07 with ex_tokenizer: prose and
+# reasoning measured 3.43 chars/token, tool JSON 2.56. /4 undercounted streamed prose by ~16%
+# against the engine's count. 3.4 is the closest single ratio to both shapes and matches the
+# gate's historical constant. Mirror of CHARS_PER_TOKEN in src/lib/utils/contextUsage.ts;
+# change together.
+CHARS_PER_TOKEN = 3.4
+
+
 def estimate_tokens(text: str) -> int:
     """Rough client-side token estimate, same heuristic class as the fork's estimateTokens."""
     if not text:
         return 0
-    return max(1, int(len(text) / 4))
+    return max(1, int(len(text) / CHARS_PER_TOKEN))
 
 
 def estimate_window_tokens(messages: list[dict]) -> int:
