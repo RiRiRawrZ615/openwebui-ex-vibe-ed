@@ -1505,15 +1505,25 @@ class ChatTable:
                 chat = chat_item.chat or {}
                 self._repair_chat_current_id(chat)
 
-                history = chat.get('history', {})
+                # The chain lives in rows; the blob carries no history any more. Building this
+                # history from `chat['history']` (always empty now) is what appended new messages
+                # as fresh roots: upsert_message_to_history saw an empty message map, could not
+                # find the parent to infer a role from, and recorded the reply with parentId NULL.
+                # The tip then pointed at a rootless row, and every reader that walks from the tip
+                # saw a one-message conversation. Load the real chain first.
+                stored_history = {
+                    'messages': await ChatMessages.get_messages_map_by_chat_id(id, db=session) or {},
+                    'currentId': chat_item.current_message_id,
+                }
+                history = dict(stored_history)
                 saved_message = self.upsert_message_to_history(history, message_id, message)
                 await ChatMessages.upsert_message(
                     message_id, id, saved_message.get('user_id') or chat_item.user_id, saved_message, db=session
                 )
-                chat['history'] = history
-                chat_item.chat = chat  # chat is a fresh dict when the column was empty
+                # The blob keeps only the chat's own keys; history is not written back into it.
+                chat_item.chat = self._without_history(chat)
                 chat_item.title = self._clean_null_bytes(chat.get('title', 'New Chat'))
-                chat_item.current_message_id = self.get_current_message_id(chat)
+                chat_item.current_message_id = history.get('currentId') or self.get_current_message_id(chat)
                 flag_modified(chat_item, 'chat')
 
                 if touch:
@@ -1565,10 +1575,9 @@ class ChatTable:
                             mid, id, message.get('user_id') or chat_item.user_id, message, db=session
                         )
 
-                chat['history'] = history
-                chat_item.chat = chat
+                chat_item.chat = self._without_history(chat)
                 chat_item.title = self._clean_null_bytes(chat.get('title', 'New Chat'))
-                chat_item.current_message_id = self.get_current_message_id(chat)
+                chat_item.current_message_id = history.get('currentId') or chat_item.current_message_id
                 flag_modified(chat_item, 'chat')
                 chat_item.updated_at = int(time.time())
 
@@ -1600,13 +1609,14 @@ class ChatTable:
                         message_id, id, message.get('user_id') or chat_item.user_id, message, db=session
                     )
 
-                chat['history'] = history
-                chat_item.chat = chat
+                chat_item.chat = self._without_history(chat)
                 chat_item.title = self._clean_null_bytes(chat.get('title', 'New Chat'))
-                chat_item.current_message_id = self.get_current_message_id(chat)
+                chat_item.current_message_id = history.get('currentId') or chat_item.current_message_id
                 flag_modified(chat_item, 'chat')
 
-                return ChatModel.model_validate(chat_item)
+                return ChatModel.model_validate(chat_item).model_copy(
+                    update={'chat': {**(chat_item.chat or {}), 'history': history}}
+                )
         except Exception:
             return None
 
@@ -1618,7 +1628,11 @@ class ChatTable:
                 return None
 
             chat = chat_item.chat or {}
-            history = chat.get('history', {})
+            # The chain lives in rows; the blob carries no history.
+            history = {
+                'messages': await ChatMessages.get_messages_map_by_chat_id(id, db=session) or {},
+                'currentId': chat_item.current_message_id,
+            }
 
             message_files = []
 
@@ -1635,8 +1649,7 @@ class ChatTable:
                     db=session,
                 )
 
-            chat['history'] = history
-            chat_item.chat = self._clean_null_bytes(chat)
+            chat_item.chat = self._clean_null_bytes(self._without_history(chat))
             # History was mutated in place, so the new blob compares equal to the loaded one.
             flag_modified(chat_item, 'chat')
             chat_item.updated_at = int(time.time())
