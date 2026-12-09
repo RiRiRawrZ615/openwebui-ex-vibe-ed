@@ -30,6 +30,7 @@ from sqlalchemy import (
     literal,
     select,
 )
+from sqlalchemy.engine import Row
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # Helpers
@@ -193,6 +194,10 @@ class ChatMessage(Base):
 
     # Context compaction checkpoint
     context_summary = Column(Text, nullable=True)
+
+    # Every key the columns cannot express, as saved by the message-rows migration.
+    # Read back merged over the column-derived message so a round trip is lossless.
+    data = Column(JSON, nullable=True)
 
     # Timestamps
     created_at = Column(BigInteger, index=True)
@@ -400,7 +405,7 @@ class ChatMessageTable:
         'created_at': 'timestamp',
     }
     # DB-internal columns excluded from the reconstructed message dict.
-    EXCLUDED_COLUMNS = frozenset({'id', 'chat_id', 'updated_at'})
+    EXCLUDED_COLUMNS = frozenset({'id', 'chat_id', 'updated_at', 'data'})
 
     async def get_messages_map_by_chat_id(self, chat_id: str, db: Optional[AsyncSession] = None) -> Optional[dict]:
         """Build a {message_id: message_dict} map from chat_message rows.
@@ -437,6 +442,12 @@ class ChatMessageTable:
                 json_key = self.DB_TO_JSON_KEY_MAP.get(key, key)
                 msg[json_key] = val
 
+            # The migration parks every key its columns cannot express in `data`; merge it back
+            # over the column-derived message so a read reconstructs what was saved.
+            data = getattr(row, 'data', None)
+            if isinstance(data, dict):
+                msg.update(data)
+
             # Ensure content always has a value
             msg.setdefault('content', '')
 
@@ -464,6 +475,69 @@ class ChatMessageTable:
                 msg['childrenIds'] = []
 
         return messages_map
+
+    async def get_messages_maps_by_chat_ids(
+        self, chat_ids: list[str], db: Optional[AsyncSession] = None
+    ) -> dict[str, dict]:
+        """``get_messages_map_by_chat_id`` for many chats in one query; chats without rows are left out.
+
+        Read paths that hydrate a whole LIST of chats (the chat sidebar, get_chats) called the
+        singular helper once per chat, which is one query per row. One bounded ``IN`` per 500
+        chats replaces that.
+        """
+        if not chat_ids:
+            return {}
+        rows: list[Row] = []
+        async with nullcontext(db) if db is not None else get_async_db_context() as session:
+            # Databases limit how many values one query may bind.
+            for start in range(0, len(chat_ids), 500):
+                result = await session.execute(
+                    select(ChatMessage.__table__).where(ChatMessage.chat_id.in_(chat_ids[start : start + 500]))
+                )
+                rows.extend(result.all())
+
+        rows_by_chat_id: dict[str, list[Row]] = {}
+        for row in sorted(rows, key=lambda row: (row.created_at or 0, row.id)):
+            rows_by_chat_id.setdefault(row.chat_id, []).append(row)
+
+        out: dict[str, dict] = {}
+        for chat_id, chat_rows in rows_by_chat_id.items():
+            prefix = f'{chat_id}-'
+            prefix_len = len(prefix)
+            col_keys = [c.key for c in ChatMessage.__table__.columns]
+            messages_map: dict[str, dict] = {}
+            for row in chat_rows:
+                mapping = dict(row._mapping)
+                msg_id = row.id[prefix_len:] if row.id.startswith(prefix) else row.id
+                msg: dict = {'id': msg_id}
+                for key in col_keys:
+                    if key in self.EXCLUDED_COLUMNS:
+                        continue
+                    val = mapping.get(key)
+                    if val is None:
+                        continue
+                    msg[self.DB_TO_JSON_KEY_MAP.get(key, key)] = val
+                data = mapping.get('data')
+                if isinstance(data, dict):
+                    msg.update(data)
+                msg.setdefault('content', '')
+                if 'usage' in msg:
+                    msg['info'] = {'usage': msg['usage']}
+                messages_map[msg_id] = msg
+
+            for msg_id, msg in messages_map.items():
+                parent_id = msg.get('parentId')
+                if parent_id and parent_id in messages_map:
+                    parent = messages_map[parent_id]
+                    children = parent.get('childrenIds')
+                    if children is None:
+                        parent['childrenIds'] = [msg_id]
+                    elif msg_id not in children:
+                        children.append(msg_id)
+            for msg in messages_map.values():
+                msg.setdefault('childrenIds', [])
+            out[chat_id] = messages_map
+        return out
 
     async def get_messages_by_user_id(
         self,

@@ -1226,6 +1226,39 @@ class ChatTable:
         except Exception as e:
             log.warning('Backfill failed for chat %s: %s', chat_id, e)
 
+    # ---------------------------------------------------------------------------------------
+    # History hydration.
+    #
+    # Messages live in chat_message rows now, and the chat blob no longer carries `history`.
+    # Every read that hands a chat to the API, the middleware or the frontend therefore has to
+    # rebuild `history` from those rows, or the caller sees a chat with no messages in it.
+    # `get_chat_by_id` used to return the blob as stored, which was correct while the blob held
+    # the history and silently wrong the moment it stopped.
+    # ---------------------------------------------------------------------------------------
+    async def _with_history(self, chat: 'Chat', db: AsyncSession) -> ChatModel:
+        """The chat model with chat.history built from its message rows."""
+        return (await self._with_histories([chat], db=db))[0]
+
+    async def _with_histories(self, chats: list['Chat'], db: AsyncSession) -> list[ChatModel]:
+        """The chat models with chat.history built from their message rows, in one query."""
+        if not chats:
+            return []
+        messages = await ChatMessages.get_messages_maps_by_chat_ids([chat.id for chat in chats], db=db)
+        return [
+            ChatModel.model_validate(chat).model_copy(
+                update={
+                    'chat': {
+                        **(chat.chat or {}),
+                        'history': {
+                            'messages': messages.get(chat.id, {}),
+                            'currentId': chat.current_message_id,
+                        },
+                    }
+                }
+            )
+            for chat in chats
+        ]
+
     async def get_messages_map_by_chat_id(self, id: str) -> dict | None:
         """Message map for walking history (see ``get_message_list``).
 
@@ -1965,7 +1998,9 @@ class ChatTable:
                 if chat_item is None:
                     return None
 
-                model = ChatModel.model_validate(chat_item)
+                # History lives in chat_message rows now, so the blob alone is not the whole chat.
+                # Returning it unhydrated hands the API a chat with no messages in it.
+                model = await self._with_history(chat_item, db=session)
                 model.chat = self._clean_null_bytes(model.chat)
                 self._repair_chat_current_id(model.chat)
                 return model
@@ -2004,7 +2039,7 @@ class ChatTable:
                 if not chat:
                     return None
 
-                model = ChatModel.model_validate(chat)
+                model = await self._with_history(chat, db=session)
                 model.chat = self._clean_null_bytes(model.chat)
                 self._repair_chat_current_id(model.chat)
                 return model
@@ -2203,7 +2238,7 @@ class ChatTable:
 
             return ChatListResponse(
                 **{
-                    'items': [ChatModel.model_validate(chat) for chat in all_chats],
+                    'items': await self._with_histories(all_chats, db=session),
                     'total': total,
                 }
             )
@@ -2237,7 +2272,7 @@ class ChatTable:
             stmt = select(Chat).filter_by(user_id=user_id, archived=True)
             stmt = stmt.where(Chat.meta['internal'].as_boolean().is_not(True))
             result = await session.execute(stmt.order_by(Chat.updated_at.desc()))
-            return [ChatModel.model_validate(chat) for chat in result.scalars().all()]
+            return await self._with_histories(result.scalars().all(), db=session)
 
     # search user conversations
     async def get_chats_by_user_id_and_search_text(  # noqa: C901
@@ -2625,7 +2660,7 @@ class ChatTable:
 
             result = await session.execute(stmt)
             all_chats = result.scalars().all()
-            return [ChatModel.model_validate(chat) for chat in all_chats]
+            return await self._with_histories(all_chats, db=session)
 
     async def update_chat_folder_id_by_id_and_user_id(
         self, id: str, user_id: str, folder_id: str, db: AsyncSession | None = None
