@@ -477,8 +477,10 @@ class ChatTable:
             if chat is None:
                 yield None
                 return
+            # The blob no longer carries history, so seed from the row and only fall back to the
+            # blob for a chat that has not been migrated yet.
             history = (chat.chat or {}).get('history') or {}
-            message = dict(history.get('messages', {}).get(message_id) or {})
+            message = dict((history.get('messages') or {}).get(message_id) or {})
             row = await session.get(ChatMessage, f'{chat_id}-{message_id}')
             if row is not None:
                 message.update(
@@ -1410,7 +1412,13 @@ class ChatTable:
         async with self._chat_transaction(chat_id) as (db, chat):
             if not chat:
                 raise HTTPException(404, 'Chat not found.')
-            history = (chat.chat or {}).get('history') or {'messages': {}, 'currentId': None}
+            # The chain lives in rows; the blob carries no history. Reading it from the blob here
+            # made `messages` always empty, so every parent check failed and a real turn was
+            # rejected with 409 "Message already exists or has an invalid ID".
+            history = {
+                'messages': await ChatMessages.get_messages_map_by_chat_id(chat_id, db=db) or {},
+                'currentId': chat.current_message_id,
+            }
             messages = history.get('messages') or {}
             user_message_id = user_message.get('id')
             assistant_ids = [entry.get('message_id') for entry in message_ids]
@@ -1476,7 +1484,7 @@ class ChatTable:
                         'user_id': user.id,
                     },
                 )
-            chat.chat = {**(chat.chat or {}), 'history': history}
+            # History is not written back into the blob; only the tip is recorded there.
             flag_modified(chat, 'chat')
             chat.current_message_id = history['currentId']
             chat.updated_at = int(time.time())
@@ -2157,9 +2165,11 @@ class ChatTable:
     async def filter_task_ids_by_user_id(self, chat, user_id: str, task_ids: list[str]) -> list[str]:
         if not task_ids:
             return []
+        # The chain lives in rows; the blob carries no history.
+        rows = await ChatMessages.get_messages_map_by_chat_id(chat.id) or {}
         actors = {
             (m.get('meta') or {}).get('task_id'): m.get('user_id') or chat.user_id
-            for m in (chat.chat.get('history', {}).get('messages') or {}).values()
+            for m in rows.values()
         }
         return [task_id for task_id in task_ids if actors.get(task_id, chat.user_id) == user_id]
 

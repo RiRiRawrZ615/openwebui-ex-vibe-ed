@@ -193,7 +193,13 @@ def remaining_context_note(
     budget. An explicit number is cheaper than a guess and does not depend on the model noticing.
     """
     settings = settings or {}
-    if not settings.get("contextBudgetNote", True):
+    # OFF BY DEFAULT. This note told the model how many tokens it had left and then instructed it to
+    # "prefer targeted reads over large dumps, and if N tokens is not enough to finish, say what
+    # remains instead of running out." RiRi's report: the model reads that as pressure and starts
+    # shortening its work and narrating that it is running out, which is worse than the guess it was
+    # meant to replace. It also mutates the prompt tail every turn, which is a cache cost.
+    # Opt in with contextBudgetNote: true only if you want that behaviour back.
+    if not settings.get("contextBudgetNote", False):
         return ""
     try:
         window = int(window or 0)
