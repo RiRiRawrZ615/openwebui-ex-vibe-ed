@@ -506,6 +506,43 @@ class ChatTable:
         """Recursively remove null bytes from strings in dict/list structures."""
         return sanitize_data_for_db(obj)
 
+    @staticmethod
+    def _without_history(chat: dict) -> dict:
+        """The chat blob as stored: its messages live in chat_message rows.
+
+        Writing the blob back WITH history is what made a save cost the whole transcript.
+        A 130MB chat meant a 130MB write per keystroke-save, and it put the messages in two
+        places at once so the rows and the blob could disagree.
+        """
+        return {key: value for key, value in chat.items() if key not in ('history', 'messages')}
+
+    @staticmethod
+    def _history_messages(chat: dict, user_id: str) -> dict:
+        """The messages a client sent with a chat, each with its author; a legacy list becomes a chain."""
+        history = chat.get('history') if isinstance(chat.get('history'), dict) else {}
+        messages = history.get('messages') if isinstance(history.get('messages'), dict) else None
+        if messages is None and isinstance(chat.get('messages'), list):
+            messages = {}
+            parent_id = None
+            for index, message in enumerate(chat['messages']):
+                if isinstance(message, dict):
+                    # Ids by position, so saving the same list again updates these messages.
+                    message_id = str(message.get('id') or index)
+                    messages[message_id] = {
+                        **message,
+                        'id': message_id,
+                        'parentId': message.get('parentId') or parent_id,
+                    }
+                    parent_id = message_id
+        authored = {}
+        for message_id, message in (messages or {}).items():
+            if isinstance(message, dict):
+                author_id = message.get('user_id') or (
+                    message['user'].get('id') if isinstance(message.get('user'), dict) else None
+                )
+                authored[message_id] = {**message, 'user_id': author_id if isinstance(author_id, str) else user_id}
+        return authored
+
     def get_current_message_id(self, chat: dict | None) -> str | None:
         chat = chat or {}
         history = chat.get('history') if isinstance(chat.get('history'), dict) else {}
@@ -700,34 +737,17 @@ class ChatTable:
                 }
             )
 
-            chat_item = Chat(**chat.model_dump())
+            # Messages live in rows, not in the blob. Writing them into the blob as well is what
+            # made every later save carry the whole transcript, and it left two copies that could
+            # disagree. The rows are authoritative; the blob holds only the chat's own keys.
+            chat_item = Chat(**{**chat.model_dump(), 'chat': self._without_history(chat.chat)})
             session.add(chat_item)
+            await session.flush()
+            ChatMessages.insert_messages(id, self._history_messages(chat.chat, user_id), db=session)
             await session.commit()
 
-            # Dual-write initial messages to chat_message table
-            try:
-                history = form_data.chat.get('history') if isinstance(form_data.chat.get('history'), dict) else {}
-                messages = history.get('messages') if isinstance(history.get('messages'), dict) else {}
-                if not messages and isinstance(form_data.chat.get('messages'), list):
-                    messages = {
-                        message.get('id'): message
-                        for message in form_data.chat['messages']
-                        if isinstance(message, dict) and message.get('id')
-                    }
-                for message_id, message in messages.items():
-                    if isinstance(message, dict) and message.get('role'):
-                        await ChatMessages.upsert_message(
-                            message_id=message_id,
-                            chat_id=id,
-                            user_id=message.get('user_id')
-                            or (message['user'].get('id') if isinstance(message.get('user'), dict) else None)
-                            or user_id,
-                            data=message,
-                        )
-            except Exception as e:
-                log.warning(f'Failed to write initial messages to chat_message table: {e}')
-
-            return ChatModel.model_validate(chat_item) if chat_item else None
+            # Return the caller its full chat, history included; only the row is stripped.
+            return ChatModel.model_validate(chat_item).model_copy(update={'chat': chat.chat}) if chat_item else None
 
     async def get_internal_chat_ids_by_parent_id(self, parent_chat_id: str, user_id: str) -> list[str]:
         async with get_async_db_context() as session:
@@ -831,9 +851,14 @@ class ChatTable:
 
             for form_data in chat_import_forms:
                 chat = self._chat_import_form_to_chat_model(user_id, form_data)
-                chats.append(Chat(**chat.model_dump()))
+                chats.append(Chat(**{**chat.model_dump(), 'chat': self._without_history(chat.chat)}))
 
             session.add_all(chats)
+            await session.flush()
+            for form_data, chat_item in zip(chat_import_forms, chats):
+                ChatMessages.insert_messages(
+                    chat_item.id, self._history_messages(chat_item.chat, user_id), db=session
+                )
             await session.commit()
 
             # Dual-write messages to chat_message table
@@ -878,9 +903,32 @@ class ChatTable:
                 if chat_item is None:
                     return None
 
-                stored = chat_item.chat or {}
+                # A legacy client can send the whole conversation as a flat list; turn it into the
+                # message chain the rows expect before anything else looks at it.
+                if 'history' not in chat and isinstance(chat.get('messages'), list):
+                    listed = self._history_messages(chat, chat_item.user_id)
+                    stored_ids = set(
+                        (await session.execute(select(ChatMessage.id).where(ChatMessage.chat_id == id))).scalars()
+                    )
+                    # Only a chat kept by its list takes it; a chat kept by its history ignores the copy.
+                    if not stored_ids or any(f'{id}-{message_id}' in stored_ids for message_id in listed):
+                        chat = {**chat, 'history': {'messages': listed}}
+
+                # The blob on disk holds no history at all. Writing `stored` back verbatim is what
+                # made a save cost the entire transcript; it is also how the messages ended up in
+                # two places and the two could disagree.
+                stored = self._without_history(chat_item.chat or {})
                 updated = {**stored, **chat}
                 if 'history' in chat:
+                    # Rebuild the stored history from the ROWS, not from the blob, so the merge below
+                    # compares the caller's copy against what is actually saved.
+                    stored = {
+                        **stored,
+                        'history': {
+                            'messages': await ChatMessages.get_messages_map_by_chat_id(id, db=session) or {},
+                            'currentId': chat_item.current_message_id,
+                        },
+                    }
                     # The caller built its history from an earlier read; merge so messages saved since then survive.
                     updated['history'] = self.merge_history(stored.get('history'), chat['history'])
                     for mid, message in (stored.get('history', {}).get('messages') or {}).items():
@@ -892,11 +940,12 @@ class ChatTable:
                         ):
                             updated['history']['messages'][mid] = message
                     updated['history'] = self.merge_history(updated['history'], {})
+                    self._repair_chat_current_id(updated)
 
                 updated = self._clean_null_bytes(updated)
-                chat_item.chat = updated
+                chat_item.chat = self._without_history(updated)
                 chat_item.title = updated.get('title', 'New Chat')
-                if any(key in chat for key in ('history', 'messages', 'currentId', 'branchPointMessageId')):
+                if 'history' in chat:
                     chat_item.current_message_id = self.get_current_message_id(updated)
 
                 if touch:
@@ -912,7 +961,8 @@ class ChatTable:
                         await ChatMessages.upsert_message(
                             mid, id, message.get('user_id') or chat_item.user_id, message, db=session
                         )
-                return ChatModel.model_validate(chat_item)
+                # Hand back the hydrated view: the row holds no history, the caller expects it.
+                return ChatModel.model_validate(chat_item).model_copy(update={'chat': updated})
         except Exception:
             return
 

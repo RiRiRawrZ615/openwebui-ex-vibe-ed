@@ -302,6 +302,14 @@ class ChatMessageTable:
             updated_at=now,
         )
 
+    def insert_messages(self, chat_id: str, messages: dict[str, dict], db: AsyncSession) -> None:
+        """Add a new chat's messages in the caller's transaction, one flush instead of N."""
+        now = int(time.time())
+        db.add_all(
+            self._build_message(f'{chat_id}-{message_id}', chat_id, message['user_id'], message, now)
+            for message_id, message in messages.items()
+        )
+
     async def upsert_message(
         self,
         message_id: str,
