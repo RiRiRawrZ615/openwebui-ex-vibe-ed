@@ -349,71 +349,39 @@ async def add_memory_context(request, form_data: dict, user, model: dict | None 
     except Exception as e:
         log.debug(e)
 
-    sections = {'user': [], 'neighborhood': [], 'context': []}
-    seen_ids = set()
-    for memory in sorted(
-        [memory for memory in (all_memories or []) if memory.type == 'user'],
-        key=lambda item: (item.path or '', item.updated_at or 0, item.id or ''),
-    ):
-        seen_ids.add(memory.id)
-        sections['user'].append(memory_label(memory))
+    # SELECTION USED TO HAPPEN HERE, AND IT IS GONE ON PURPOSE.
+    #
+    # This block built three sections by concatenating rows and then slicing the result, and it
+    # also called the vector store to append "nearest passages". Both fed a string that the old
+    # render sliced to 2000 chars. Measured, that produced six rows about communication style and
+    # never reached user/identity/personal_details.
+    #
+    # ex_recall.build now does the selection by tier with per-row and per-subject caps, and the
+    # vector store is not consulted here at all. That removes a sentence-transformers encode and
+    # a chromadb query from EVERY turn, which is the throughput half of the fix: retrieval was
+    # doing per-turn work to produce passages that competes with the facts for the same budget.
+    #
+    # The vector store is not gone. It is still the right tool for "find the passage where we
+    # discussed X", which is a question the model asks deliberately through a tool. It is the
+    # wrong tool for "who is the user", which is a question with a known answer that should be
+    # looked up, not searched.
 
-    for hint in memory_path_hints(query, all_memories):
-        for memory in search_memory_rows(
-            all_memories,
-            path=hint,
-            memory_type='context',
-            limit=4,
-        ):
-            if memory.id in seen_ids:
-                continue
-            seen_ids.add(memory.id)
-            sections['neighborhood'].append(memory_label(memory))
-
-    if results and hasattr(results, 'documents') and results.documents:
-        for doc_idx, doc in enumerate(results.documents[0]):
-            if not doc:
-                continue
-
-            metadata = {}
-            if results.metadatas and results.metadatas[0] and len(results.metadatas[0]) > doc_idx:
-                metadata = results.metadatas[0][doc_idx] or {}
-
-            memory_id = None
-            if results.ids and results.ids[0] and len(results.ids[0]) > doc_idx:
-                memory_id = results.ids[0][doc_idx]
-            if memory_id and memory_id in seen_ids:
-                continue
-            if memory_id:
-                seen_ids.add(memory_id)
-
-            content = str(doc)
-            if metadata.get('path') and content.startswith(f'{metadata.get("path")}\n'):
-                content = content[len(metadata.get('path')) + 1 :]
-            label = f'{metadata.get("path")}: {content}' if metadata.get('path') else content
-            sections[Memories.normalize_memory_type(metadata.get('type'))].append(label)
-
-    parts = []
-    for title, key in (
-        ('User Memory', 'user'),
-        ('Memory Neighborhood', 'neighborhood'),
-        ('Relevant Context', 'context'),
-    ):
-        if sections[key]:
-            ordered = sorted(sections[key], key=lambda memory: (memory.casefold(), memory))
-            parts.append(f'[{title}]\n' + '\n'.join(f'- {memory}' for memory in ordered))
-    if not parts:
-        return form_data
-
-    config = await Config.get_many('memories.user_char_limit', 'memories.context_char_limit')
+    # THE BUDGET IS A BUDGET NOW, NOT A TRUNCATION POINT.
+    #
+    # This used to read memories.user_char_limit (2000) and slice two concatenated blobs to it.
+    # Measured on the live table, that produced a block of SIX rows, all of them
+    # user/communication_preferences/style, because the list was sorted by path and that path
+    # sorts early. user/identity/personal_details, which holds the pronouns, was in none of it.
+    # The user-visible result was wrong pronouns and forgotten facts, and the cause was not
+    # ranking: the row was never sent.
+    #
+    # The selection lives in ex_recall now, which spends the budget by tier with per-row and
+    # per-subject caps. 28000 chars is about 8.2k tokens at the fork's calibration, and it is
+    # tail-inserted where it is largely cached.
     try:
-        user_limit = max(250, int(config.get('memories.user_char_limit') or 2000))
+        recall_budget = int(config.get('memories.recall_budget_chars') or 28000)
     except Exception:
-        user_limit = 2000
-    try:
-        context_limit = max(250, int(config.get('memories.context_char_limit') or 2000))
-    except Exception:
-        context_limit = 2000
+        recall_budget = 28000
 
     messages = form_data['messages']
 
@@ -444,17 +412,23 @@ async def add_memory_context(request, form_data: dict, user, model: dict | None 
         if MEMORY_CONTEXT_OPEN not in str(message.get('content', ''))
     ]
 
-    user_parts = [part for part in parts if part.startswith('[User Memory]')]
-    context_parts = [part for part in parts if not part.startswith('[User Memory]')]
-    rendered = '\n\n'.join(
-        [
-            '\n\n'.join(user_parts)[:user_limit],
-            '\n\n'.join(context_parts)[:context_limit],
-        ]
-    ).strip()
-    if not rendered:
+    # Selection by tier, not by slicing a concatenation. See ex_recall for the measurements.
+    from open_webui.utils.ex_recall import build as recall_build
+
+    # `all_memories` is already loaded above for the section grouping. Recall needs the raw rows.
+    recall_rows = [
+        {
+            'path': getattr(memory, 'path', None),
+            'content': getattr(memory, 'content', '') or '',
+            'updated_at': getattr(memory, 'updated_at', 0) or 0,
+        }
+        for memory in (all_memories or [])
+    ]
+    recall = recall_build(recall_rows, budget=recall_budget)
+    if not recall.block:
         return form_data
 
+    rendered = recall.block
     memory_context = f'{MEMORY_CONTEXT_OPEN}\n{rendered}\n{MEMORY_CONTEXT_CLOSE}'
     # Tail insertion, before the newest user turn. See the note above: a head write here is what made
     # a memory update cost a full cold read on the next turn.
