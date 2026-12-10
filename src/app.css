@@ -319,9 +319,13 @@ select {
 	animation: smoothFadeIn 0.2s forwards;
 }
 
+/* A token fades in ONCE, when it first renders. 100ms was long enough that the visible tail
+   trailed the stream by a noticeable amount on every rebuild; 45ms still softens a chunked
+   arrival without being readable as a delay. Kept short on purpose: the goal is to hide the
+   seam between engine chunks, not to animate the text. */
 @keyframes fade-in-token {
 	from {
-		opacity: 0;
+		opacity: 0.55;
 	}
 	to {
 		opacity: 1;
@@ -329,7 +333,7 @@ select {
 }
 
 .fade-in-token {
-	animation: fade-in-token 100ms ease-out;
+	animation: fade-in-token 45ms ease-out;
 }
 
 .katex-mathml {

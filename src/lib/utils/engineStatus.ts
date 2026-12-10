@@ -90,14 +90,26 @@ export function engineChips(value: EngineStatusResponse | null, settings: Record
 	// meaningless, so it is described as what it is.
 	const rateLabel = stale ? `last turn (${statusSource.elapsed ?? '?'} s)` : `during ${phase}`;
 
-	if (rateAllowed && engineRate) {
+	// A CACHED PREFILL IS NOT A RATE.
+	//
+	// The engine reuses its prompt cache, so a cached read genuinely "reads" 38,618 tokens in one
+	// second. Dividing those two produced 38,618 tok/s on the chip, which is not a speed the
+	// hardware has. The backend now flags that case instead of dividing, and the chip says
+	// "cached" rather than printing a fake number.
+	if (rateAllowed && statusSource.prefill_cached) {
+		chips.push({
+			label: 'prefill',
+			value: 'cached',
+			title: 'The prompt was already in the KV cache, so there is no read rate to report. A cached prefill is not a speed.'
+		});
+	} else if (rateAllowed && engineRate) {
 		chips.push({
 			label: 'engine',
 			value: `${engineRate} tok/s`,
 			title:
 				statusSource.prefill_speed && !statusSource.speed
 					? `Prompt tokens read over seconds spent reading, ${rateLabel}. The engine prints no rate on a prefill line, so these are its two figures divided, not a measured rate`
-					: `Engine's own rate from its log, ${rateLabel}. Not the measured arrival rate${ageSuffix}`
+					: `Engine's own rate from its log, ${rateLabel}. It updates about once a second, so it lags the live arrival rate. Hidden when the token source is set to live only${ageSuffix}`
 		});
 	} else if (rateAllowed && statusSource.no_speed) {
 		chips.push({ label: 'engine', value: 'no speed', title: 'The log line for this turn carries no speed, so no rate is inferred from it' });

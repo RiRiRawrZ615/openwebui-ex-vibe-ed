@@ -215,7 +215,19 @@
 {#if renderHtml}
 	<div class="contents" use:renderHtml={{ id, tokens, top }}></div>
 {/if}
-{#each renderHtml ? [] : displayTokens as token, tokenIdx (tokenIdx)}
+<!--
+ KEYED BY TOKEN ID, NOT BY INDEX.
+
+ This was `(tokenIdx)`. Every display token already carries a stable id (a call id, a
+ message part id, or the constant 'detail-group' for the activity container), so keying on
+ the index made Svelte treat any insertion as a different list: when a tool call arrived and
+ a new token was spliced in, every token at or after that position was destroyed and
+ rebuilt. For the detail group that meant a remount mid-turn, which reset its expanded
+ state, so a group opened by hand snapped shut as soon as the next call landed.
+
+ A stable key means the group updates in place instead, and the expanded state survives.
+-->
+{#each renderHtml ? [] : displayTokens as token, tokenIdx (token.id ?? tokenIdx)}
 	{#if token.type === 'hr'}
 		<hr class="border-gray-50 dark:border-gray-850/30" />
 	{:else if token.type === 'heading'}

@@ -1650,8 +1650,21 @@
 					}
 				} else if (type === 'chat:message:delta' || type === 'message') {
 					message.content += data.content;
+					// FOLLOW THE STREAMED TEXT.
+					//
+					// This is the delta handler, and it never scrolled. autoScrollToBottom is wired to
+					// completion events and to status changes, neither of which fires while tokens are
+					// arriving, so during a generation the viewport stayed exactly where it was and the
+					// text ran off the bottom of the screen. That is why scrolling had to be done by
+					// hand to keep up with thinking.
+					//
+					// The call is rAF-coalesced inside autoScrollToBottom (it returns immediately if a
+					// frame is already pending), so calling it per delta costs one scroll per frame at
+					// most, not one per token.
+					autoScrollToBottom();
 				} else if (type === 'chat:message' || type === 'replace') {
 					message.content = data.content;
+					autoScrollToBottom();
 				} else if (type === 'chat:message:voice') {
 					message.meta = { ...message.meta, voice: data.voice };
 				} else if (type === 'chat:message:files' || type === 'files') {
@@ -5551,9 +5564,21 @@
 									if (!messagesContainerElement) return;
 									const { scrollTop, scrollHeight, clientHeight } = messagesContainerElement;
 									// Content growing below the viewport must not stop following.
-									autoScroll =
-										scrollHeight - scrollTop <= clientHeight + 5 ||
-										(autoScroll && scrollTop >= lastScrollTop);
+									//
+									// The slack was 5px, which is smaller than one line of text. Between two
+									// scroll events a streamed line can grow the content by 20-30px, so
+									// scrollHeight - scrollTop exceeded clientHeight + 5 purely because the
+									// text had grown, and autoScroll flipped to false mid-generation. That is
+									// the second half of the not-following bug: even with the delta handler
+									// fixed, a tight threshold turns "grew" into "user scrolled away".
+									//
+									// A threshold of one line-height is the honest test for "was this the user
+									// moving, or just the text arriving". A real scroll up is always larger
+									// than that.
+									const lineSlack = 48;
+									const atBottom = scrollHeight - scrollTop <= clientHeight + lineSlack;
+									const scrolledUp = scrollTop < lastScrollTop - 2;
+									autoScroll = atBottom || (autoScroll && !scrolledUp);
 									lastScrollTop = scrollTop;
 									isNearTop = scrollTop <= 100;
 								}}
