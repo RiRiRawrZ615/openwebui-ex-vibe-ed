@@ -8,6 +8,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- Fork section. Entries below this marker describe upstream Open WebUI, not this build. -->
 
 
+## [1.2.0-rc13] - 2026-12-09
+
+The row-based history gets its follow-up pass: parent links survive saves, blocking tools
+stop freezing the process, and images OWV stored itself finally reach the engine.
+
+### Fixed
+
+- **Chat writers build the message chain from rows**, not from an empty blob, so history no
+  longer vanishes when the blob does not hold it. Three more blob-history writers got the
+  same fix, and no context-pressure note reaches the prompt anymore.
+- **A null parent in an update payload no longer erases a known link.** The frontend's
+  sanitizeHistory synthesizes parentId=null for messages the API delivered without the key,
+  and periodic saves cemented that null back into the row, orphaning the whole parent chain.
+  Null stays valid only where no parent is known yet (true roots).
+- **Sync tool functions run in a worker thread.** Called inline on the event loop, a blocking
+  tool (sleep-polls, urllib, ssh) froze the whole process for its duration: socket.io
+  heartbeats went unanswered and the browser showed itself disconnected until the tool
+  returned.
+- **Image references to OWV-stored files resolve.** A relative /api/v1/files/... reference
+  reaching the engine 400s; those now resolve to stable data URIs through the storage
+  provider.
+- **Inline file cards render for any tool result with a file-card shape**, not just
+  display_file, so the ComfyUI generator displays without the model calling display_file
+  again after every generation.
+
+### Added
+
+- **EX_DUMP_PAYLOAD diagnostic.** When set, the exact outgoing prompt body (roles, heads,
+  tails, char counts, tool count) is appended to /tmp/ex_payloads.jsonl so a prompt-cache
+  regression can be traced to what the engine actually receives. Harmless when unset.
+
+## [1.2.0-rc12] - 2026-12-08
+
+Catch up to upstream v0.13.5 and move history storage onto message rows.
+
+### Changed
+
+- **Message storage follows upstream v0.13.5's move to per-message rows**, including the
+  history hydration that move requires.
+- **Differential save:** messages live in rows; the chat's blob holds only the chat's own
+  keys.
+
 ## [1.2.0-rc11] - 2026-12-08
 
 The reasoning journal becomes what it was always supposed to be: a log. Nothing the
