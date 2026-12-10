@@ -116,6 +116,10 @@ export type EngineStatusLine = {
 	prompt_tokens?: number;
 	budget?: number;
 	speed?: number;
+	// A prefill line prints no rate at all, only prompt tokens read and seconds so far. The backend
+	// divides its own two figures so the row has a rate during prefill, and labels it as arithmetic
+	// rather than as a measurement.
+	prefill_speed?: number | null;
 	no_speed?: boolean;
 	elapsed?: number;
 	line: string;
@@ -134,7 +138,16 @@ export type EngineStatusResponse = {
 	lines_read?: number;
 	ceiling?: { value: number; source: string } | null;
 	fill?: { fill: number | null; source: string; window: number | null; percent?: number } | null;
-	eta?: { remaining_tokens: number; seconds: number; based_on: string } | null;
+	// Prefill only. `seconds` is null during thinking and answering on purpose: the generation
+	// budget is a cap, not an expected length, so a time-to-exhaust-the-cap figure is not an
+	// estimate of when the reply lands.
+	eta?: {
+		remaining_tokens: number | null;
+		seconds: number | null;
+		elapsed_seconds?: number | null;
+		based_on: string;
+		phase?: string | null;
+	} | null;
 	error?: string;
 };
 

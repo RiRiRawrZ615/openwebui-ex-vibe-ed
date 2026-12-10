@@ -26,6 +26,7 @@
 	import { createPicker, getAuthToken } from '$lib/utils/google-drive-picker';
 	import { pickAndDownloadFile } from '$lib/utils/onedrive-file-picker';
 	import { KokoroWorker } from '$lib/workers/KokoroWorker';
+	import EnginePulse from '$lib/components/chat/EnginePulse.svelte';
 
 	const dispatch = createEventDispatcher();
 
@@ -2467,6 +2468,11 @@
 
 							<div class=" flex justify-between mt-0.5 mb-2 mx-0.5 max-w-full" dir="ltr">
 								<div class="ml-1 self-end flex items-center">
+									<!-- The engine phase chip belongs in this row, not above the composer. It polled
+									     the engine log independently so it renders during prefill and thinking, when
+									     the message list has nothing new to hang a stats row on, and it needs no
+									     message state of its own to do that. -->
+									<EnginePulse />
 									<InputMenu
 										onCompare={openComparison}
 										bind:files

@@ -7,10 +7,24 @@ silent during prefill and thinking, which are exactly the phases where watching 
 This chip answers "what is the engine doing right now", and that question has an answer even
 when the screen has no new text yet, or no chat open at all.
 
-It renders at all times while the engine status setting is on: prefill with its reading progress,
-thinking with its token budget, answering with the engine's own rate, tool calls with the tool
-name, and a dim idle state between turns. A stale log is reported as stale instead of being
-rendered as a live phase (the 585 incident rule, same as engineStatus.ts).
+It renders at all times while the engine status setting is on: prefill with its reading progress and
+its read rate, thinking with its token budget, answering with the engine's own rate, tool calls with
+the tool name, and a dim idle state between turns.
+
+PLACEMENT. This sits INSIDE the composer's bottom bar, in the left cluster with the attachment and
+tool buttons, so it occupies a slot in a row the layout already builds. It used to be a block of its
+own stacked above the composer, which is why it floated a screen-gap away from every other chip: the
+composer's bottom bar is absolutely positioned over the message list, so a sibling above it is not
+part of that row at all.
+
+STALENESS. A stale log is reported as stale rather than as a live phase (the 585 incident rule, same
+as engineStatus.ts), but the age is in the tooltip and not on the chip. "engine log 37 s old" spent
+chip width on a figure that only matters when the file is genuinely dead, and the dim grey idle dot
+says the same thing at a glance.
+
+THE DONE STATE. After a turn the chip shows the last turn's engine figures at a reduced weight,
+because "the engine is finished, and here is how that went" is a real state. What it does not do is
+keep pulsing, which is what made it look like work was still happening.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
@@ -77,24 +91,35 @@ rendered as a live phase (the 585 incident rule, same as engineStatus.ts).
 		if (value.live === false) {
 			const age = typeof value.age_seconds === 'number' ? value.age_seconds : null;
 			return {
-				label: 'engine log',
-				value: age !== null ? `${age} s old` : 'stale',
+				label: 'engine',
+				value: 'idle',
 				bar: null as number | null,
 				tone: 'idle',
 				active: false,
 				title:
 					age !== null
-						? `The log has not updated for ${age} s, so no phase can be reported as current`
-						: 'The log is not updating, so no phase can be reported as current'
+						? `The engine log has not updated for ${age} s, so no phase is reported as current`
+						: 'The engine log is not updating, so no phase is reported as current'
 			};
 		}
 		const s = value.status;
 		const phase = s?.phase;
 		if (phase === 'reading the prompt') {
-			const pf = value.last_prefill ?? s;
+			// The line being read is the current one. last_prefill is the fallback for the case where
+			// the tail window has already rolled past the prefill lines of a fast read.
+			const pf = s?.prompt_tokens ? s : (value.last_prefill ?? s);
+			// A prefill line carries no tok/s field, so the rate is the backend's division of the two
+			// figures the line does carry. Shown because a prefill with no rate reads as a stall: the
+			// chip sat there saying "reading 210,841/210,845" with nothing moving while the engine was
+			// in fact reading at 2,000+ tokens a second.
+			const rate = s?.prefill_speed ?? pf?.prefill_speed ?? null;
 			return {
 				label: 'prefill',
-				value: pf?.tokens ? `${figure(pf.tokens)}/${figure(pf.budget)}` : 'reading',
+				value: pf?.tokens
+					? rate
+						? `${figure(pf.tokens)}/${figure(pf.budget)} ${rate} tok/s`
+						: `${figure(pf.tokens)}/${figure(pf.budget)}`
+					: 'reading',
 				bar: fraction(pf),
 				tone: 'prefill',
 				active: true,
@@ -132,14 +157,22 @@ rendered as a live phase (the 585 incident rule, same as engineStatus.ts).
 			};
 		}
 		// done, or no line parsed yet: the engine is between turns. Shown dim rather than hidden,
-		// because the chip exists to be watched at all times.
+		// because the chip exists to be watched at all times. Once a turn has finished the last
+		// turn's figures stay on the chip at idle weight, so it reads as "finished, and here is how
+		// it went" instead of looking identical to a chip that never started.
+		const done = value.last_done;
+		const doneTokens = typeof done?.tokens === 'number' ? done.tokens : null;
+		const doneSpeed = typeof done?.speed === 'number' ? done.speed : null;
+		const doneElapsed = typeof done?.elapsed === 'number' ? done.elapsed : null;
 		return {
 			label: 'engine',
-			value: 'idle',
+			value: doneTokens !== null && doneSpeed !== null ? `done ${figure(doneTokens)} tok ${doneSpeed} tok/s` : 'idle',
 			bar: null as number | null,
-			tone: 'idle',
+			tone: 'done',
 			active: false,
-			title: value.last_done?.line ?? 'Engine is between turns'
+			title:
+				done?.line ??
+				(doneElapsed !== null ? `Last turn finished in ${doneElapsed} s` : 'Engine is between turns')
 		};
 	})();
 
@@ -148,35 +181,42 @@ rendered as a live phase (the 585 incident rule, same as engineStatus.ts).
 		thinking: 'bg-violet-400',
 		answer: 'bg-emerald-400',
 		tool: 'bg-amber-400',
+		done: 'bg-emerald-400/60',
 		idle: 'bg-gray-400 dark:bg-gray-500'
 	};
 </script>
 
+<!--
+  No wrapper div. This component is mounted inside the composer's bottom bar, which is a flex row
+  that already handles spacing, so a block-level container here is what produced the gap: the chip
+  was pushed onto a line of its own and the composer row positioned itself above it. As a plain
+  inline element it inherits the row's alignment and sits with the attachment and tool buttons.
+-->
 {#if enabled && view}
-	<div class="ex-pulse flex justify-end px-4 pb-1" aria-label="engine phase" aria-live="polite">
+	<span
+		class="ex-pulse inline-flex h-[1.875rem] max-w-[22rem] shrink items-center gap-1.5 self-center px-1 font-mono text-[0.6875rem] leading-none text-gray-500 dark:text-gray-400"
+		aria-label="engine phase"
+		aria-live="polite"
+		title={view.title}
+	>
 		<span
-			class="inline-flex items-center gap-1.5 rounded-md border border-gray-200/60 bg-gray-100/50 px-1.5 py-1 font-mono text-[0.6875rem] leading-none text-gray-500 dark:border-white/[0.06] dark:bg-white/[0.03] dark:text-gray-400"
-			title={view.title}
-		>
+			class="h-1.5 w-1.5 shrink-0 rounded-full {toneClasses[view.tone] ??
+				toneClasses.idle} {view.active ? 'animate-pulse' : 'opacity-50'}"
+		></span>
+		<span class="shrink-0 text-gray-400 dark:text-gray-500">{view.label}</span>
+		{#if view.value}
+			<span class="truncate text-gray-600 dark:text-gray-300">{view.value}</span>
+		{/if}
+		{#if view.bar !== null}
 			<span
-				class="h-1.5 w-1.5 shrink-0 rounded-full {toneClasses[view.tone] ??
-					toneClasses.idle} {view.active ? 'animate-pulse' : 'opacity-50'}"
-			></span>
-			<span class="text-gray-400 dark:text-gray-500">{view.label}</span>
-			{#if view.value}
-				<span class="text-gray-600 dark:text-gray-300">{view.value}</span>
-			{/if}
-			{#if view.bar !== null}
+				class="h-1 w-10 shrink-0 overflow-hidden rounded-full bg-gray-200/70 dark:bg-white/10"
+				title={`${view.bar}%`}
+			>
 				<span
-					class="h-1 w-10 overflow-hidden rounded-full bg-gray-200/70 dark:bg-white/10"
-					title={`${view.bar}%`}
-				>
-					<span
-						class="block h-full rounded-full {toneClasses[view.tone] ?? toneClasses.idle}"
-						style="width: {view.bar}%"
-					></span>
-				</span>
-			{/if}
-		</span>
-	</div>
+					class="block h-full rounded-full {toneClasses[view.tone] ?? toneClasses.idle}"
+					style="width: {view.bar}%"
+				></span>
+			</span>
+		{/if}
+	</span>
 {/if}

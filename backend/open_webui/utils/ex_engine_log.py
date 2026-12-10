@@ -140,6 +140,17 @@ def parse_line(line: str) -> dict | None:
     # per-turn count as if it were the window fill and the fraction moved in the wrong direction.
     prompt_tokens = tokens if phase == "reading the prompt" else None
 
+    # A prefill line carries no "tok/s" field at all, it counts tokens read and seconds so far, so
+    # SPEED never matches it and the chip had no rate to show for the one phase where a rate is the
+    # only thing that tells you the read is moving. The average here is two engine figures divided,
+    # not a measurement of its own, and callers label it that way.
+    prefill_speed = None
+    if prompt_tokens and elapsed:
+        try:
+            prefill_speed = round(prompt_tokens / float(elapsed), 1)
+        except (TypeError, ValueError, ZeroDivisionError):
+            prefill_speed = None
+
     return {
         "phase": phase,
         "tool": tool,
@@ -149,6 +160,7 @@ def parse_line(line: str) -> dict | None:
         "speed": speed,
         "no_speed": no_speed,
         "elapsed": elapsed,
+        "prefill_speed": prefill_speed,
         "line": line,
     }
 
@@ -214,31 +226,78 @@ def read_status(path: Path | str, max_lines: int = DEFAULT_LINES, max_age: int =
 
 
 def eta(status: dict | None, settings: dict) -> dict | None:
-    """Seconds to fill the remaining window at the engine's own speed.
+    """Seconds left in the phase the engine is in, from the engine's own speed.
 
-    Only produced when the line actually carries a speed, a budget, and a token count. A cancelled
-    turn prints (no speed), and an ETA from nothing would be a guess dressed as a measurement.
+    WHAT THIS USED TO DO, AND WHY IT WAS WRONG. The old form was (budget - tokens) / speed on every
+    phase. On a thinking or answering line that arithmetic is defensible: budget is the generation
+    budget for this phase and tokens is how much of it is spent, so the remainder really is work
+    still to come.
+
+    On a prefill line it was nonsense, and prefill is a line this row shows all the time. The number
+    on that line is the size of the PROMPT being read, not tokens produced, and the budget on it is
+    the same prompt size, so budget - tokens is the last few thousand tokens of the read. Divided by
+    a speed the line does not carry it fell through to whatever speed happened to be there, and
+    divided by a speed it sometimes did carry it produced the small nonsense figure. Either way the
+    chip was arithmetic on two numbers that do not describe remaining work.
+
+    The real broken number, seen on a turn producing 2,841 thinking tokens with a 98,304 budget:
+    the row read eta 1419.8 s. No such figure comes out of that turn. 1419.8 s at the 67 tok/s the
+    engine was actually running is 95,127 tokens of remaining work, which is the whole remaining
+    budget, so the sum was treating the budget as time-to-spend rather than budget-as-cap. A 98,304
+    cap is not a target: the engine stops when the turn is finished, not when the cap is reached.
+    Presenting "time to exhaust the maximum" as an estimate of when the answer will be done is the
+    single most misleading number the row ever printed.
+
+    TWO RULES INSTEAD.
+      1. Prefill: eta is the estimate for the phase actually running, which the per-second prefill
+         lines do carry, because they report tokens read of a known prompt size and seconds so far.
+         The prompt cache also means most turns barely prefilled at all, so this is a phase rate,
+         not a turn estimate.
+      2. Thinking and answering: no eta. The budget is a cap, not an expected output, so there is
+         nothing here to divide. The engine reports the real elapsed seconds on every line and that
+         is what the chip shows.
+    Nothing is estimated across a turn boundary, because the engine does not know how many tokens
+    the turn will use before it has written them.
     """
     if not settings.get("engineStatusEta") or not status:
         return None
-    if status.get("phase") == "done":
+
+    phase = status.get("phase")
+    if phase == "done":
         return None
 
     tokens = status.get("tokens")
     budget = status.get("budget")
-    speed = status.get("speed")
-    if not tokens or not budget or not speed:
-        return None
+    elapsed = status.get("elapsed")
 
-    remaining = budget - tokens
-    if remaining <= 0:
-        return None
+    if phase == "reading the prompt":
+        # The speed the engine's own prefill line implies: tokens read over seconds spent reading.
+        # It is the one phase where remaining work is genuinely known, because the size of the
+        # prompt is printed on the line.
+        speed = status.get("prefill_speed")
+        if not tokens or not budget or not speed:
+            return None
+        remaining = float(budget) - float(tokens)
+        if remaining <= 0:
+            return None
+        return {
+            "remaining_tokens": int(remaining),
+            "seconds": round(remaining / float(speed), 1),
+            "based_on": "prefill rate, tokens read over seconds read",
+            "phase": "prefill",
+        }
 
-    return {
-        "remaining_tokens": int(remaining),
-        "seconds": round(remaining / speed, 1),
-        "based_on": "engine speed",
-    }
+    # A generation budget is a ceiling, not a target. Time-to-exhaust-the-cap is not an estimate of
+    # when the reply lands, so this returns nothing rather than a confident wrong figure.
+    if elapsed:
+        return {
+            "remaining_tokens": None,
+            "seconds": None,
+            "elapsed_seconds": elapsed,
+            "based_on": f"no eta during {phase}: the budget is a cap, not an expected length",
+            "phase": phase if phase in ("thinking", "answering", "writing a tool call") else None,
+        }
+    return None
 
 
 def resolve_log_path(settings: dict, data_dir: str = "") -> Path:

@@ -414,23 +414,61 @@ def convert_output_to_messages(
         pending_reasoning_details = []
 
     def flush_tool_images():
+        """Attach tool-result images to the tool call that produced them.
+
+        THIS USED TO MANUFACTURE A USER TURN, and that is the bug. It built a NEW ``role: user``
+        message whose text was the fixed sentence "Here are the images from the tool results above.
+        Please analyze them." and appended it to the request. Three separate things were wrong:
+
+          1. It put words in the user's mouth. The model is told the user said something the user
+             never said, and it answers that instead of the request it was actually given. A
+             reasoning model reading it can see the seam and says so: the reasoning trace of a
+             Qwen turn that hit this read "this is confusing ... seems like a duplicate/injected
+             turn", which is exactly what it was.
+          2. It broke the prompt cache on every turn that produced a tool image. The trailing turn
+             is the part a KV cache matches most recently, so replacing it with a synthetic
+             sentence rewrites the prefix the engine had prefilled, and the next request has to
+             re-read from that point. RiRi's standing requirement is that prompt caching ALWAYS
+             happens, and a per-request-varying tail is the one thing that reliably defeats it.
+          3. The sentence pointed at "the tool results above", which is only accurate by accident
+             of ordering. On a turn with several tool calls the images can belong to any of them.
+
+        WHAT IT DOES INSTEAD. The image parts go on the ``tool`` message that carries the call's
+        text, in its own content list. That message already belongs to a specific ``tool_call_id``,
+        OpenAI-style chat completions providers that accept image parts on tool messages get them
+        in place, the user turn count is not changed, and the sentence the user did not write is
+        gone. A provider that rejects image parts on a tool message still reaches
+        ``strip_tool_images``, which replaces them with a text note when vision is off, so nothing
+        regresses for text-only models.
+
+        `pending_tool_image_urls` is kept because the caller flushes it at the same points; it is
+        drained here rather than turned into a message.
+        """
         nonlocal pending_tool_image_urls
         if not pending_tool_image_urls:
             return
 
-        messages.append(
-            {
-                'role': 'user',
-                'content': [
-                    {
-                        'type': 'text',
-                        'text': 'Here are the images from the tool results above. Please analyze them.',
-                    },
-                    *[{'type': 'image_url', 'image_url': {'url': url}} for url in pending_tool_image_urls],
-                ],
-            }
-        )
+        urls = list(pending_tool_image_urls)
         pending_tool_image_urls = []
+
+        # Prefer the tool message this flush belongs to: the most recent one, which is the call whose
+        # output carried the images. A flush with no tool message to attach to means the caller
+        # ordered things differently; the parts are dropped rather than invented into a user turn.
+        for message in reversed(messages):
+            if message.get('role') != 'tool':
+                continue
+            content = message.get('content')
+            if isinstance(content, list):
+                message['content'] = [
+                    *content,
+                    *[{'type': 'image_url', 'image_url': {'url': url}} for url in urls],
+                ]
+            else:
+                message['content'] = [
+                    {'type': 'text', 'text': content or ''},
+                    *[{'type': 'image_url', 'image_url': {'url': url}} for url in urls],
+                ]
+            return
 
     def flush_tool_outputs():
         nonlocal pending_tool_outputs

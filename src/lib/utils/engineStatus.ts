@@ -58,16 +58,26 @@ export function engineChips(value: EngineStatusResponse | null, settings: Record
 	// rate even when the setting said one of them. Same rule as exStats.ts: this side shows only when
 	// the source is engine or both.
 	const rateSource = settings?.statsTokenSource ?? 'both';
-	if (!stale && (rateSource === 'engine' || rateSource === 'both') && status.speed) {
-		// The log says "reading the prompt"; the row should say what that phase is doing, which is prefill.
+	const rateAllowed = !stale && (rateSource === 'engine' || rateSource === 'both');
+
+	// A prefill line has no "tok/s" field. It counts prompt tokens read and seconds so far, so before
+	// this the one phase where watching the rate matters most was the one phase with no rate on the
+	// row: the chip fell through to "no speed" and read as though the engine were stalled while it
+	// was busy reading a million-token prompt. The rate now comes from the line's own two figures.
 	const shownPhase = status.phase === 'reading the prompt' ? 'prefill' : status.phase;
 	const phase = status.tool ? `${shownPhase} ${status.tool}` : shownPhase;
+	const engineRate = status.speed ?? status.prefill_speed ?? null;
+
+	if (rateAllowed && engineRate) {
 		chips.push({
 			label: 'engine',
-			value: `${status.speed} tok/s`,
-			title: `Engine's own rate from its log, during ${phase}. Not the measured arrival rate`
+			value: `${engineRate} tok/s`,
+			title:
+				status.prefill_speed && !status.speed
+					? `Prompt tokens read over seconds spent reading, during ${phase}. The engine prints no rate on a prefill line, so these are its two figures divided, not a measured rate`
+					: `Engine's own rate from its log, during ${phase}. Not the measured arrival rate`
 		});
-	} else if (!stale && status.no_speed) {
+	} else if (rateAllowed && status.no_speed) {
 		chips.push({ label: 'engine', value: 'no speed', title: 'The log line for this turn carries no speed, so no rate is inferred from it' });
 	}
 
@@ -94,11 +104,15 @@ export function engineChips(value: EngineStatusResponse | null, settings: Record
 		}
 	}
 
+	// The eta chip only ever shows a figure for prefill, which is the one phase where the engine
+	// prints the size of the work left. During thinking and answering the budget is a cap and not an
+	// expected length, so time-to-exhaust-the-cap is not an estimate of when the reply lands. That
+	// arithmetic is what put 1419.8 s on a turn producing 2,841 tokens against a 98,304 cap.
 	if (!stale && settings?.engineStatusEta && value?.eta?.seconds) {
 		chips.push({
 			label: 'eta',
 			value: `${value.eta.seconds} s`,
-			title: 'Arithmetic on the log line: (budget - tokens) / engine speed. No model call, no prediction'
+			title: `Prompt left to read at the prefill rate the log reports. ${value.eta.based_on ?? ''}`.trim()
 		});
 	}
 

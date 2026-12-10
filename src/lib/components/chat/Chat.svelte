@@ -134,7 +134,6 @@
 	import Banner from '../common/Banner.svelte';
 	import MessageInput from '$lib/components/chat/MessageInput.svelte';
 	import Messages from '$lib/components/chat/Messages.svelte';
-import EnginePulse from '$lib/components/chat/EnginePulse.svelte';
 	import Navbar from '$lib/components/chat/Navbar.svelte';
 	import ChatTabs from './ChatTabs.svelte';
 	import EventConfirmDialog from '../common/ConfirmDialog.svelte';
@@ -5613,10 +5612,10 @@ import EnginePulse from '$lib/components/chat/EnginePulse.svelte';
 									id={embedded ? messageInputDropzoneId : undefined}
 									class=" pb-2 {dragged ? 'z-0' : 'z-10'}"
 								>
-									<!-- The engine phase chip sits above the input, outside the message list:
-									     it must render during prefill and thinking, when the message list has
-									     nothing new to hang a stats row on, and it polls the engine log itself. -->
-									<EnginePulse />
+									<!-- The engine phase chip used to be mounted here. It lives inside the
+									     composer's bottom bar now (MessageInput), because this position is a
+									     block above an absolutely-positioned row and the chip rendered as a
+									     floating element a screen-width away from every other stat. -->
 									<MessageInput
 										{terminalContext}
 										{typingUsers}

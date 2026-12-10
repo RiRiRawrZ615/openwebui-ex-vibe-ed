@@ -6814,18 +6814,39 @@ async def streaming_chat_response_handler(response, ctx):
                                     flatten_tool_images=True,
                                 )
 
-                                # Chat Completions providers don't support multimodal
-                                # tool messages.  Extract images into a user message.
-                                image_urls = []
+                                # Tool-result images stay ON the tool message that produced them.
+                                #
+                                # This used to hoist every image out of the tool messages into a
+                                # synthetic trailing user turn reading "Here are the images from the
+                                # tool results above. Please analyze them." That was the injection:
+                                # words the user never wrote, appearing in the request as though they
+                                # had, and a rewritten tail on every turn that produced an image,
+                                # which is the worst possible place to break a KV prefix. The engine
+                                # accepts image parts on a tool message (verified: a tool message with
+                                # a text part and an image_url part returns 200 and the image is
+                                # read), so the parts are normalised in place and no user turn is
+                                # manufactured. A text-only model still passes through
+                                # strip_tool_images above, which substitutes a text note.
                                 for message in tool_messages:
-                                    if message.get('role') == 'tool' and isinstance(message.get('content'), list):
-                                        text_parts = []
-                                        for part in message['content']:
-                                            if part.get('type') == 'input_text':
-                                                text_parts.append(part.get('text', ''))
-                                            elif part.get('type') == 'input_image':
-                                                image_urls.append(part.get('image_url', ''))
-                                        message['content'] = ''.join(text_parts)
+                                    if message.get('role') != 'tool':
+                                        continue
+                                    content = message.get('content')
+                                    if not isinstance(content, list):
+                                        continue
+                                    parts = []
+                                    for part in content:
+                                        part_type = part.get('type')
+                                        if part_type == 'input_text':
+                                            parts.append({'type': 'text', 'text': part.get('text', '')})
+                                        elif part_type in ('input_image', 'image_url'):
+                                            url = part.get('image_url', '')
+                                            if isinstance(url, dict):
+                                                url = url.get('url', '')
+                                            if url:
+                                                parts.append({'type': 'image_url', 'image_url': {'url': url}})
+                                        else:
+                                            parts.append(part)
+                                    message['content'] = parts
 
                                 if current_usage and tool_messages:
                                     tool_messages[0]['usage'] = current_usage
@@ -6840,20 +6861,6 @@ async def streaming_chat_response_handler(response, ctx):
                                     *[message for message in messages if message.get('role') != 'system'],
                                     *tool_messages,
                                 ]
-
-                                if image_urls:
-                                    messages.append(
-                                        {
-                                            'role': 'user',
-                                            'content': [
-                                                {
-                                                    'type': 'text',
-                                                    'text': 'Here are the images from the tool results above. Please analyze them.',
-                                                },
-                                                *[{'type': 'image_url', 'image_url': {'url': url}} for url in image_urls],
-                                            ],
-                                        }
-                                    )
 
                                 # Use the existing checkpoint format internally and strip it from the provider payload.
                                 def get_request_messages(messages: list[dict]) -> list[dict]:
