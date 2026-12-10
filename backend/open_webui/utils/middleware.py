@@ -1539,11 +1539,25 @@ def add_file_context(messages: list) -> list:
         file_tags = [format_file_tag(file) for file in attached_files]
         file_context = '<attached_files>\n' + '\n'.join(file_tags) + '\n</attached_files>\n\n'
 
+        # Prefix, but only once. This runs on every parse of the same turn, and the previous
+        # unconditional prefix stacked a second <attached_files> block above the first on every
+        # pass. That duplicated a block the model then reads twice, and because the turn is at a
+        # position the engine has already cached, changing it re-prefills the transcript instead
+        # of just the new turn. The test is on the rendered block, so a genuinely different file
+        # set still gets written through.
         content = message.get('content', '')
         if isinstance(content, list):
-            message['content'] = [{'type': 'text', 'text': file_context}] + content
+            already = any(
+                isinstance(part, dict)
+                and part.get('type') == 'text'
+                and str(part.get('text', '')).startswith(file_context)
+                for part in content
+            )
+            if not already:
+                message['content'] = [{'type': 'text', 'text': file_context}] + content
         else:
-            message['content'] = file_context + content
+            if not str(content).startswith(file_context):
+                message['content'] = file_context + content
 
     return messages
 

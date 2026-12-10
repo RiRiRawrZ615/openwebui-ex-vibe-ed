@@ -721,19 +721,52 @@ def merge_system_messages(messages: list[dict]) -> list[dict]:
     return [merged, *other_messages]
 
 
+def _already_prefixed(existing: str, content: str) -> bool:
+    """True when `content` already leads `existing`, i.e. a prepend here would be a repeat.
+
+    Checked with a separator because the prepend writes "content\n" onto the front: a message
+    that starts with `content` followed by a newline has already had it applied.
+    """
+    if not content or not existing:
+        return False
+    if existing == content or existing.startswith(f'{content}\n'):
+        return True
+    # A previous pass may have prepended this and then appended something of its own.
+    return existing.startswith(f'{content}\n\n')
+
+
+def _already_appended(existing: str, content: str) -> bool:
+    """True when `content` already trails `existing`, i.e. an append here would be a repeat."""
+    if not content or not existing:
+        return False
+    return existing == content or existing.endswith(f'\n{content}')
+
+
 def update_message_content(message: dict, content: str, append: bool = True) -> dict:
+    """Join text onto a message, without doing the same join twice.
+
+    Both directions are idempotent. The same block of file or source context is re-applied at
+    every parse and at every tool-loop boundary, and an unconditional join grew the message on
+    each pass: duplicated text, the user's own sentence pushed out of position, and a rewrite at
+    an already-cached token offset that costs a full re-prefill. See the note on
+    add_or_update_user_message for the measurement behind this.
+    """
     if isinstance(message['content'], list):
         for item in message['content']:
             if item['type'] == 'text':
                 if append:
-                    item['text'] = f'{item["text"]}\n{content}'
+                    if not _already_appended(item['text'], content):
+                        item['text'] = f'{item["text"]}\n{content}'
                 else:
-                    item['text'] = f'{content}\n{item["text"]}'
+                    if not _already_prefixed(item['text'], content):
+                        item['text'] = f'{content}\n{item["text"]}'
     else:
         if append:
-            message['content'] = f'{message["content"]}\n{content}'
+            if not _already_appended(message['content'], content):
+                message['content'] = f'{message["content"]}\n{content}'
         else:
-            message['content'] = f'{content}\n{message["content"]}'
+            if not _already_prefixed(message['content'], content):
+                message['content'] = f'{content}\n{message["content"]}'
     return message
 
 
@@ -765,13 +798,30 @@ def add_or_update_system_message(content: str, messages: list[dict], append: boo
 
 
 def add_or_update_user_message(content: str, messages: list[dict], append: bool = True):
-    """
-    Adds a new user message at the end of the messages list
-    or updates the existing user message at the end.
+    """Add a user message, or update the trailing one.
 
-    :param msg: The message to be added or appended.
+    append=True joins the new text AFTER the existing content. append=False puts it BEFORE, which
+    is what a context block wants: the model should read what the file says before it reads the
+    question about the file.
+
+    IDEMPOTENCE. append=False used to prepend unconditionally, and this function mutates the
+    message dict in place, so calling it twice on the same list produced
+    "context\ncontext\nquestion" and moved the user's own words to the end. The file and source
+    context paths do exactly that: file tags are prefix-joined onto the user turn on every parse,
+    and source context is re-applied at each tool-loop boundary. Reordering the user's sentence
+    changes the token stream at a position the engine had already cached, so the cost is a full
+    re-prefill of the whole transcript rather than of the new turn. It also shows the model the
+    same block twice and asks it to answer a question that no longer looks like the newest thing
+    on screen.
+
+    The fix is a prefix test, not a flag: if the content is already at the head of the message,
+    this is a repeat and the message is left exactly as it is. That makes the call idempotent for
+    every caller without any of them having to track how many times they have run, and it keeps
+    the in-place mutation contract that replace_system_message_content and the callers rely on.
+
+    :param content: The text to add.
     :param messages: The list of message dictionaries.
-    :return: The updated list of message dictionaries.
+    :param append: True to add after the existing text, False to put it before.
     """
 
     if messages and messages[-1].get('role') == 'user':

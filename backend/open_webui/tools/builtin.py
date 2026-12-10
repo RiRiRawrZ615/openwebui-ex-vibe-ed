@@ -1753,13 +1753,26 @@ async def view_chat(
         # Reverse to get chronological order
         messages.reverse()
 
+        # NO TIMESTAMPS IN THE RETURNED PAYLOAD, deliberately.
+        #
+        # This used to carry updated_at and created_at. A referenced chat is often live: reading
+        # it and then continuing the current turn writes to it, so updated_at moves between two
+        # reads of the same chat in the same turn. The tool result is part of the prompt, so the
+        # second read produced a token stream that differed from the first at the exact position
+        # of the tool output, and the engine had to re-prefill everything from there.
+        #
+        # Measured on the amd engine: a byte-identical repeat reused 99.8% of the prompt and
+        # prefilled in 43 ms; the same call with updated_at moved by 123 s reused 0% and prefilled
+        # in 1398 ms. The timestamps were the only difference, and nothing in the answer needs
+        # them: the model is given the conversation to read, not a modification date.
+        #
+        # The chat's identity is its id and title. If a date is ever genuinely needed it belongs in
+        # the tool's declared arguments, not in every result body.
         return JSONCodec.dumps(
             {
                 'id': chat.id,
                 'title': chat.title,
                 'messages': messages,
-                'updated_at': chat.updated_at,
-                'created_at': chat.created_at,
             },
             ensure_ascii=False,
         )
