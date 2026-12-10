@@ -153,9 +153,19 @@
 			chevronStrokeWidth="3"
 			chevron={true}
 		>
-			<div slot="content" class="mt-1">
+			<!-- Thinking is deliberately NOT the same type as the answer.
+			     The body used to inherit .markdown-prose, which is !text-[0.9375rem] with relaxed
+			     leading, so a reasoning block rendered LARGER and looser than the reply it was
+			     reasoning about. That is backwards: it draws the eye to the working and away from
+			     the answer. Now it is one step down in size, italic, and quieter in colour, so it
+			     reads as margin notes rather than as the main voice.
+			     Size is 0.875rem against the answer's 0.9375rem, and the italic is scoped to the
+			     prose paragraphs rather than the container, because italics would otherwise hit
+			     code blocks and math too. -->
+			<div slot="content" class="mt-1 border-s-2 border-gray-100 ps-2.5 dark:border-gray-850">
 				<Markdown
-					id={`${id}-${displayItem.id}-md`}
+					id={`${id}-displayItem-md-${displayItem.id}`}
+					class="markdown-prose-sm thinking-prose text-[0.875rem] text-gray-500 dark:text-gray-400"
 					{chatId}
 					{messageId}
 					content={displayItem.token.text}

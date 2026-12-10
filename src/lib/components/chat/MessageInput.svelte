@@ -2468,11 +2468,6 @@
 
 							<div class=" flex justify-between mt-0.5 mb-2 mx-0.5 max-w-full" dir="ltr">
 								<div class="ml-1 self-end flex items-center">
-									<!-- The engine phase chip belongs in this row, not above the composer. It polled
-									     the engine log independently so it renders during prefill and thinking, when
-									     the message list has nothing new to hang a stats row on, and it needs no
-									     message state of its own to do that. -->
-									<EnginePulse />
 									<InputMenu
 										onCompare={openComparison}
 										bind:files
@@ -3052,6 +3047,12 @@
 							<div class="mb-0.5" />
 						{/if}
 					</form>
+					<!-- Engine phase readout. OUTSIDE the composer box on purpose: inside it, it read as a
+					     control, shared the attachment row, and was clipped to "engine i..." on a phone.
+					     Right-aligned and full-width-wrapped so it aligns with the composer's own edge. -->
+					<div class="mx-auto w-full px-1 pb-1">
+						<EnginePulse />
+					</div>
 				</div>
 			</div>
 		</div>

@@ -193,8 +193,13 @@ keep pulsing, which is what made it look like work was still happening.
   inline element it inherits the row's alignment and sits with the attachment and tool buttons.
 -->
 {#if enabled && view}
+	<!-- Right-aligned and allowed to wrap the value, so a narrow phone shortens the TEXT rather
+	     than clipping the whole chip. The previous version sat in the composer's attachment row
+	     with max-w-[22rem], so the row gave it less width than it asked for and it rendered as
+	     "engine i..." with the value cut off and no way to read it. -->
+	<div class="flex justify-end">
 	<span
-		class="ex-pulse inline-flex h-[1.875rem] max-w-[22rem] shrink items-center gap-1.5 self-center px-1 font-mono text-[0.6875rem] leading-none text-gray-500 dark:text-gray-400"
+		class="ex-pulse inline-flex min-h-[1.5rem] max-w-full flex-wrap items-center justify-end gap-1.5 px-1 py-0.5 font-mono text-[0.6875rem] leading-none text-gray-500 dark:text-gray-400"
 		aria-label="engine phase"
 		aria-live="polite"
 		title={view.title}
@@ -219,4 +224,5 @@ keep pulsing, which is what made it look like work was still happening.
 			</span>
 		{/if}
 	</span>
+	</div>
 {/if}
