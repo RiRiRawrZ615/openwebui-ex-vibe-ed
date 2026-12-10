@@ -5635,7 +5635,7 @@
 							{:else}
 								<div
 									id={embedded ? messageInputDropzoneId : undefined}
-									class=" pb-2 {dragged ? 'z-0' : 'z-10'}"
+									class="owv-composer-inset {dragged ? 'z-0' : 'z-10'}"
 								>
 									<!-- The engine phase chip used to be mounted here. It lives inside the
 									     composer's bottom bar now (MessageInput), because this position is a

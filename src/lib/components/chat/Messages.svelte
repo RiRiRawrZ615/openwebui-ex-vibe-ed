@@ -556,9 +556,28 @@
 						</ul>
 					</div>
 				</section>
-				<div class="pb-18" />
+				<!--
+				  BOTTOM SPACER: ONE, AND SMALL.
+
+				  This was pb-18 (72px) unconditionally, plus another pb-6 (24px) when files were
+				  attached, so 96px of dead space sat between the last thing in the list and the
+				  composer. On a phone that is most of a screenful of nothing, and it was reported
+				  exactly that way.
+
+				  The 72px was not arbitrary when it was written: the composer used to sit ABOVE
+				  this list, absolutely positioned, so the list needed padding to stop its last
+				  message hiding underneath the input box. The composer is now a SIBLING in the
+				  same flex column (messages-container closes, then the composer wrapper opens),
+				  so it occupies its own space and nothing needs clearing.
+
+				  What is left is a small deliberate breath, and it scales with the viewport rather
+				  than being a fixed block: a few pixels on a phone, a little more on a desktop
+				  where there is room. The files case keeps a touch more, because the attachment
+				  chips push content down.
+				-->
+				<div class="pb-2 md:pb-4" />
 				{#if bottomPadding}
-					<div class="  pb-6" />
+					<div class="pb-1 md:pb-2" />
 				{/if}
 			{/key}
 		</div>

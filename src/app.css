@@ -144,6 +144,23 @@ textarea::-webkit-resizer {
 }
 
 /* ------------------------------------------------------------------------------------------
+   Phone bottom inset.
+
+   app.html sets viewport-fit=cover, which is what makes env(safe-area-inset-bottom) report the
+   home-indicator strip on a phone. Nothing was using it, so on a device with a home indicator
+   the composer sat flush against the bottom edge and the gesture bar overlapped the input.
+
+   Applied to the composer wrapper rather than the message list: the list's spacing should be
+   layout, not hardware, and this is the element that actually touches the bottom of the screen.
+   Zero on desktop and on phones without an indicator, so it costs nothing where it is not
+   needed. max() rather than a plain addition, so a device that reports a large inset does not
+   get double padding.                                                                         */
+
+.owv-composer-inset {
+	padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+}
+
+/* ------------------------------------------------------------------------------------------
    Thinking prose.
 
    Reasoning is not the answer, so it must not look like the answer. Before this, a reasoning
