@@ -88,18 +88,38 @@ keep pulsing, which is what made it look like work was still happening.
 	// One derived view state for the whole chip: label, value, progress, tone, tooltip.
 	$: view = (() => {
 		if (!value) return null;
+		// A STALE LOG IS BETWEEN TURNS, WHICH IS A REAL STATE WITH REAL FIGURES.
+		//
+		// This used to collapse to a bare "engine idle" and report nothing, which was reported as
+		// "none of the stats work". The log goes quiet the moment a turn ends, and it is quiet most
+		// of the time, so the chip spent most of its life telling the user nothing while tail-eng
+		// showed the engine working perfectly.
+		//
+		// The last completed turn is known: its token count, its rate and its duration are all in
+		// last_done. Showing them, labelled as the last turn, is honest and useful. The 585 rule is
+		// kept where it matters: this is never presented as a CURRENT phase, the tone stays dim, and
+		// the age is in the tooltip.
 		if (value.live === false) {
 			const age = typeof value.age_seconds === 'number' ? value.age_seconds : null;
+			const done = value.last_done;
+			const tok = typeof done?.tokens === 'number' ? done.tokens : null;
+			const sp = typeof done?.speed === 'number' ? done.speed : null;
+			const secs = typeof done?.elapsed === 'number' ? done.elapsed : null;
+			const parts: string[] = [];
+			if (tok !== null) parts.push(`${figure(tok)} tok`);
+			if (sp !== null) parts.push(`${sp} tok/s`);
+			if (secs !== null) parts.push(`${secs} s`);
 			return {
-				label: 'engine',
-				value: 'idle',
+				label: 'last turn',
+				value: parts.join(' · '),
 				bar: null as number | null,
-				tone: 'idle',
+				tone: 'done',
 				active: false,
 				title:
-					age !== null
-						? `The engine log has not updated for ${age} s, so no phase is reported as current`
-						: 'The engine log is not updating, so no phase is reported as current'
+					done?.line ??
+					(age !== null
+						? `The engine is between turns. The log has not updated for ${age} s.`
+						: 'The engine is between turns.')
 			};
 		}
 		const s = value.status;

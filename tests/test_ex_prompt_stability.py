@@ -308,6 +308,42 @@ def main():
 
     # ---------------------------------------------------------------------------------------
     print()
+    print("STALE ENGINE LOG MUST NOT HIDE THE STATS")
+    # The regression this guards: staleness suppressed EVERY chip, so a finished message had no
+    # stats at all. The log goes quiet the moment a turn ends, and it is quiet most of the time,
+    # so "stale" means "between turns", not "unknown". Reported as "none of the stats work"
+    # while tail-eng showed the engine working.
+    engine_ts = (BACKEND.parents[1] / "src/lib/utils/engineStatus.ts").read_text(encoding="utf-8")
+    check(
+        "the engine rate is not gated on live-ness",
+        "const rateAllowed = !stale" not in engine_ts,
+        "rateAllowed is gated on stale again, which hides the rate between turns",
+    )
+    check(
+        "a stale response falls back to the last completed turn",
+        "statusSource" in engine_ts and "last_done" in engine_ts,
+        "no last-turn fallback for a stale log",
+    )
+    check(
+        "the window fill survives a stale log",
+        "if (source === 'engine' || source === 'both') {" in engine_ts
+        and "if (!stale && (source === 'engine'" not in engine_ts,
+        "the ctx chip is stale-gated again, so the window fill disappears between turns",
+    )
+    check(
+        "eta is still dropped when stale",
+        "if (!stale && settings?.engineStatusEta" in engine_ts,
+        "eta is a forward-looking estimate and a stale one would predict a finished turn",
+    )
+    pulse = (BACKEND.parents[1] / "src/lib/components/chat/EnginePulse.svelte").read_text(encoding="utf-8")
+    check(
+        "the phase chip reports the last turn rather than a bare idle",
+        "label: 'last turn'" in pulse,
+        "the chip still collapses to 'engine idle' and reports nothing",
+    )
+
+    # ---------------------------------------------------------------------------------------
+    print()
     print(f"{len(PASSED)} passed, {len(FAILED)} failed")
     for name, detail in FAILED:
         print(f"  FAILED: {name}")
