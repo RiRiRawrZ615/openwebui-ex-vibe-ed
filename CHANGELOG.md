@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- Fork section. Entries below this marker describe upstream Open WebUI, not this build. -->
 
 
+## [1.2.0-rc14] - 2026-12-10
+
+One truncated data URI bricked a whole chat; the image guards now refuse fragments.
+
+### Fixed
+
+- **A data:image URI only becomes an image part when its base64 actually decodes.**
+  `extract_base64_images` fullmatched a URI fragment too: the blob cache stores data URIs
+  as text, and `head -c 80` of one printed a 58-char payload (58 % 4 = 2) that the engine
+  rejected with "Incorrect padding" on every replay, 400-storming and bricking the chat
+  with no way to continue. The same check now guards the string-form promotion in
+  `process_tool_result` and the passthrough in `convert_url_images_to_base64`, so an
+  undecodable URI already sitting in history is dropped to a text note instead of poisoning
+  every future request.
+
 ## [1.2.0-rc13] - 2026-12-09
 
 The row-based history gets its follow-up pass: parent links survive saves, blocking tools

@@ -724,10 +724,28 @@ async def apply_source_context_to_messages(
 BASE64_IMAGE_DATA_URI_RE = re.compile(r'data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/]+={0,2}', re.IGNORECASE)
 
 
+def base64_image_uri_is_decodable(uri: str) -> bool:
+    """A data URI only counts as an image when its base64 actually decodes.
+
+    The regex above fullmatches a fragment too: `head -c 80` of a cached blob file
+    (the blob cache stores data URIs as text) prints a truncated URI whose payload
+    is 58 chars, 58 % 4 = 2, and the engine 400s it with 'Incorrect padding' on
+    every replay, bricking the whole chat (incident 2026-12-10, message 559215b5).
+    A fragment stays text instead of becoming an input_image part."""
+    payload = uri.split(',', 1)[1] if ',' in uri else ''
+    if not payload or len(payload) % 4:
+        return False
+    try:
+        base64.b64decode(payload)
+        return True
+    except Exception:
+        return False
+
+
 def extract_base64_images(value: Any, files: list) -> Any:
     """Move base64 image data URIs out of a tool result so they do not reach the model as text."""
     if isinstance(value, str):
-        if BASE64_IMAGE_DATA_URI_RE.fullmatch(value):
+        if BASE64_IMAGE_DATA_URI_RE.fullmatch(value) and base64_image_uri_is_decodable(value):
             files.append({'type': 'image', 'url': value})
             return '[image]'
         return value
@@ -887,7 +905,11 @@ async def process_tool_result(
     # Detect base64 image data URIs from tool results (e.g. binary image
     # responses from execute_tool_server).  Move the data URI to
     # tool_result_files and replace tool_result with a text summary.
-    if isinstance(tool_result, str) and tool_result.startswith('data:image/'):
+    if (
+        isinstance(tool_result, str)
+        and tool_result.startswith('data:image/')
+        and base64_image_uri_is_decodable(tool_result)
+    ):
         tool_result_files.append({'type': 'image', 'url': tool_result})
         tool_result = f'{tool_function_name}: Image file read successfully.'
 
@@ -2063,7 +2085,18 @@ async def convert_url_images_to_base64(form_data, user=None):
             else:
                 image_url = ''
             if image_url.startswith('data:image/'):
-                new_content.append(item)
+                if base64_image_uri_is_decodable(image_url):
+                    new_content.append(item)
+                else:
+                    # History written before the guard: an undecodable data URI would 400
+                    # the engine on every replay. Drop it to a text note so the chat continues.
+                    log.warning('Dropping an undecodable data:image URI from the payload (message content)')
+                    new_content.append(
+                        {
+                            'type': 'input_text' if item.get('type') == 'input_image' else 'text',
+                            'text': '[image omitted: its data URL is not decodable base64]',
+                        }
+                    )
                 continue
 
             try:
