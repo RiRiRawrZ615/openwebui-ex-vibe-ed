@@ -162,10 +162,17 @@
 			     Size is 0.875rem against the answer's 0.9375rem, and the italic is scoped to the
 			     prose paragraphs rather than the container, because italics would otherwise hit
 			     code blocks and math too. -->
-			<div slot="content" class="mt-1 border-s-2 border-gray-100 ps-2.5 dark:border-gray-850">
+			<div
+				slot="content"
+				class="markdown-prose-sm thinking-prose mt-1 border-s-2 border-gray-100 ps-2.5 text-gray-500 dark:border-gray-850 dark:text-gray-400"
+			>
+				<!-- The class goes on THIS wrapper, not on <Markdown>. Markdown.svelte declares no
+				     class prop and forwards no rest props, so a class passed to it is silently
+				     dropped. The answer does the same thing: ContentRenderer wraps it in a
+				     markdown-prose div. Passing the class to the component was the first attempt
+				     at this fix and it rendered nothing at all. -->
 				<Markdown
-					id={`${id}-displayItem-md-${displayItem.id}`}
-					class="markdown-prose-sm thinking-prose text-[0.875rem] text-gray-500 dark:text-gray-400"
+					id={`${id}-${displayItem.id}-md`}
 					{chatId}
 					{messageId}
 					content={displayItem.token.text}

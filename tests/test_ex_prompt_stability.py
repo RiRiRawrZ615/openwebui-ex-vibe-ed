@@ -274,6 +274,40 @@ def main():
 
     # ---------------------------------------------------------------------------------------
     print()
+    print("STYLING ACTUALLY REACHES AN ELEMENT")
+    # A class passed to a Svelte component that does not declare it is silently dropped: no
+    # warning, no build failure, no visible change. The thinking-block restyle was shipped that
+    # way once and rendered nothing at all, which is indistinguishable from a CSS problem and
+    # cost a round trip to notice. So: every component that styles itself through a class prop
+    # must actually accept one.
+    markdown = (BACKEND.parents[1] / "src/lib/components/chat/Messages/Markdown.svelte").read_text(
+        encoding="utf-8"
+    )
+    declares_class = "export let class" in markdown or "$$restProps" in markdown
+    check(
+        "Markdown.svelte accepts no class prop, so callers must wrap it",
+        not declares_class,
+        "it now DOES accept one; the call-site rule in this test needs revisiting",
+    )
+    # And the reasoning block must therefore put its class on an element, not on the component.
+    structured = (
+        BACKEND.parents[1] / "src/lib/components/chat/Messages/StructuredOutputRenderer.svelte"
+    ).read_text(encoding="utf-8")
+    reasoning = structured[structured.index("displayItem.type === 'reasoning'"):]
+    reasoning = reasoning[: reasoning.index("{/Collapsible}")] if "{/Collapsible}" in reasoning else reasoning
+    check(
+        "the reasoning block styles a wrapper element",
+        "thinking-prose" in reasoning and 'class="markdown-prose-sm thinking-prose' in reasoning,
+        "the class is not on a wrapper div",
+    )
+    check(
+        "the reasoning block does not pass a dead class to <Markdown>",
+        "<Markdown" in reasoning and 'class=' not in reasoning[reasoning.index("<Markdown"):reasoning.index("<Markdown") + 200],
+        "a class= argument is being passed to Markdown, which drops it",
+    )
+
+    # ---------------------------------------------------------------------------------------
+    print()
     print(f"{len(PASSED)} passed, {len(FAILED)} failed")
     for name, detail in FAILED:
         print(f"  FAILED: {name}")
