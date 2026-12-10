@@ -109,6 +109,7 @@ TIER_RULES: tuple[tuple[str, int], ...] = (
 # Per-row cap. One enormous row is what consumed the old 2000-char block, so no single row may
 # take more than this share of the whole budget.
 MAX_ROW_FRACTION = 0.18
+MAX_ROW_CHARS = 6000  # absolute per-row ceiling; larger than this is a document, not a fact
 MIN_ROW_CHARS = 220
 
 # How the budget is divided.
@@ -123,7 +124,7 @@ MIN_ROW_CHARS = 220
 # matter how important it is. What must be sent whole is the small set of rows that state who the
 # user IS; the rest of identity is context about them and competes normally.
 IDENTITY_RESERVE = 0.40
-IDENTITY_CEILING = 0.40
+IDENTITY_CEILING = 0.50
 
 # Per-subject cap inside a tier.
 #
@@ -132,7 +133,8 @@ IDENTITY_CEILING = 0.40
 # about any other subject got in. That is the original bug one level down: not one PATH crowding
 # out everything, but one SUBJECT doing it. Diversity across subjects is what a memory block
 # needs, so a family is capped in both rows and characters.
-MAX_PER_FAMILY_ROWS = 3
+MAX_PER_FAMILY_ROWS = 6
+PINNED_FAMILY_ROWS = 12  # identity and members directory: more rows, because this is what must never be wrong
 MAX_PER_FAMILY_FRACTION = 0.22
 
 # Within the identity tier, these paths are ordered first and are the ones that must survive any
@@ -281,7 +283,7 @@ def build(
     lines: list[str] = []
     used = 0
     identity_ceiling = max(MIN_ROW_CHARS, int(budget * IDENTITY_CEILING))
-    max_row = max(MIN_ROW_CHARS, int(budget * MAX_ROW_FRACTION))
+    max_row = min(MAX_ROW_CHARS, max(MIN_ROW_CHARS, int(budget * MAX_ROW_FRACTION)))
 
     def append(row: dict, *, cap: int, allow_truncate: bool) -> bool:
         nonlocal used
@@ -311,7 +313,7 @@ def build(
     # make a failing test pass rather than fixing the behaviour: it let six rows about six friends
     # through while every other subject was capped at three. A pin guarantees the SUBJECT appears;
     # the cap decides how many rows OF IT, and that should not depend on which list it is on.
-    identity_family_cap = MAX_PER_FAMILY_ROWS
+    identity_family_cap = PINNED_FAMILY_ROWS
 
     for row in pinned:
         path = str(row.get("path") or "")

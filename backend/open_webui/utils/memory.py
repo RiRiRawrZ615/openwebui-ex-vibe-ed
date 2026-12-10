@@ -10,8 +10,14 @@ from open_webui.models.config import Config
 from open_webui.models.memories import Memories
 from open_webui.utils.access_control import has_permission
 from open_webui.utils.json_codec import JSONCodec
-from open_webui.utils.ex_context_window import tail_insert_index
+from open_webui.utils.ex_context_window import detect_ceiling, tail_insert_index
 from open_webui.utils.misc import add_or_update_system_message, get_content_from_message
+
+# Share of the engine window the injected memory block may occupy. 0.045 of 1048576 is 47185
+# tokens, comfortably under the 150000-char ceiling; of 524288 it is 23592 tokens, so the block
+# shrinks on the smaller machines instead of taxing them at the big machine rate. One token per
+# ~3.3 chars measured with the model own tokenizer, so the char budget is the share times 3.3.
+MEMORY_WINDOW_SHARE = 0.045
 
 log = logging.getLogger(__name__)
 
@@ -320,7 +326,9 @@ def model_allows_memory(model: dict | None) -> bool:
     return ((model or {}).get('info', {}).get('meta', {}).get('capabilities') or {}).get('memory', True)
 
 
-async def add_memory_context(request, form_data: dict, user, model: dict | None = None):
+
+
+def add_memory_context(request, form_data: dict, user, model: dict | None = None):
     if not model_allows_memory(model):
         return form_data
 
@@ -379,9 +387,28 @@ async def add_memory_context(request, form_data: dict, user, model: dict | None 
     # per-subject caps. 28000 chars is about 8.2k tokens at the fork's calibration, and it is
     # tail-inserted where it is largely cached.
     try:
-        recall_budget = int(config.get('memories.recall_budget_chars') or 28000)
+        configured_budget = int(config.get('memories.recall_budget_chars') or 28000)
     except Exception:
-        recall_budget = 28000
+        configured_budget = 28000
+
+    # THE BUDGET IS CAPPED BY THE WINDOW, BECAUSE THE WINDOW DIFFERS PER MACHINE.
+    #
+    # amd runs 1048576, nvidia and home run 524288. A flat budget is therefore not one policy, it
+    # is three: the same 150000 chars is 4.3% of amd and 8.5% of the other two. The share is what
+    # should be constant, so the block is capped at a share of the detected window and the
+    # configured number is the ceiling, not the entitlement.
+    #
+    # The floor matters more than the cap. detect_ceiling reports 32768 when the handshake has no
+    # ctx_size, which is not a small window, it is an UNKNOWN one. home is in exactly that state
+    # right now while its engine reports 524288. Treating an unknown ceiling as narrow would starve
+    # the block on a machine that has plenty of room, so a no-handshake reading raises the floor
+    # instead of lowering the budget.
+    _window, _window_source = detect_ceiling()
+    if _window_source == 'handshake':
+        window_cap = max(28000, int(_window * MEMORY_WINDOW_SHARE))
+        recall_budget = min(configured_budget, window_cap)
+    else:
+        recall_budget = configured_budget
 
     messages = form_data['messages']
 

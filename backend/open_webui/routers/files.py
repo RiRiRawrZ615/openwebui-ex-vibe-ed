@@ -184,7 +184,25 @@ async def process_uploaded_file(
                     # Keep videos for multimodal processing; text extraction can time out detecting their encoding.
                     log.info('Video file detected (%s), skipping text extraction', content_type)
                 else:
-                    raise Exception(f'File type {content_type} is not supported for processing')
+                    # An image is read natively by the multimodal path, not by text extraction.
+                    #
+                    # This branch used to RAISE when no content-extraction engine was configured,
+                    # which is the default (rag.content_extraction_engine is ''). Raised from
+                    # _process_handler, it is caught below and written to the file row as
+                    # {'status': 'failed', 'error': ...}. The upload itself still succeeds, so the
+                    # client holds a file id, sends it in the request, and the id resolves to a row
+                    # whose data says failed. The model is then told it has an attached image it
+                    # never receives, and the only visible effect is the model describing a picture
+                    # it cannot see. Text extraction is not required for an image: the bytes are
+                    # handed to the vision encoder as-is. Mark the file ready and index nothing.
+                    log.info(
+                        'Image %s (%s) is read natively by the model; no text extraction configured',
+                        file_item.id,
+                        content_type,
+                    )
+                    await Files.update_file_data_by_id(
+                        file_item.id, {'status': 'ready'}, db=db_session
+                    )
 
             else:
                 # Documents, or media files explicitly enabled for the
