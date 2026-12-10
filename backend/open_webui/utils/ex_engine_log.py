@@ -36,9 +36,11 @@ DEFAULT_LINES = 400
 # pattern accepts both shapes.
 NUM = r"(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)"
 
-# Above this, a "prefill rate" is cache reuse rather than a read speed. Measured real reads on
-# this box run 1,000-2,500 tok/s; a cached prefill reports 20,000-40,000 because the tokens were
-# already in the KV cache. See parse_line.
+# Above this, a "prefill rate" is cache reuse rather than a read speed. Measured fresh reads on
+# this box run 900-1,200 tok/s between consecutive log lines; a cached prefill reports 16,000+ in
+# one line interval because the tokens were already in the KV cache. Applied to the WINDOWED delta
+# rate in _attach_prefill_rates, and to the single-line average only for the fully-cached case.
+# See parse_line.
 PREFILL_RATE_CEILING = 4000.0
 
 # The word after "of" is not always there. A prefill line reads "of 145,294 tokens", so the label is
@@ -145,23 +147,33 @@ def parse_line(line: str) -> dict | None:
     # per-turn count as if it were the window fill and the fraction moved in the wrong direction.
     prompt_tokens = tokens if phase == "reading the prompt" else None
 
-    # PREFILL RATE, AND WHY THE OBVIOUS DIVISION IS WRONG.
+    # PREFILL RATE, AND WHY ONE LINE CAN NEVER CARRY IT.
     #
-    # A prefill line carries no "tok/s" field, it counts tokens read and seconds so far. Dividing
-    # those two directly is what put "absurd 4000+ toks" on the chip, and it is not a rate at all:
+    # A prefill line counts tokens read of a known prompt size and seconds so far. Dividing the
+    # two on a single line is what put "absurd 4000+ toks" on the chip, and it is not a rate at
+    # all:
     #
     #     reading the prompt: 38,618 of 38,619 tokens, 1 s so far   -> 38,618 tok/s
     #     reading the prompt: 40,214 of 40,218 tokens, 2 s so far   -> 20,107 tok/s
-    #     reading the prompt: 37,965 of 43,176 tokens, 8 s so far   ->  4,745 tok/s
     #
     # The engine reuses its prompt cache, so a turn whose prefix is already cached genuinely does
     # "read" 38,618 tokens in one second. That is a cache hit, and calling it a rate makes the chip
-    # claim a speed the hardware does not have. The tell is in the numbers above: the figure falls
-    # as the read continues, because the cached part is counted instantly and only the fresh part
-    # takes time.
+    # claim a speed the hardware does not have.
     #
-    # So the rate is only reported when the read is actually slow enough to be a read. Above
-    # PREFILL_RATE_CEILING the honest answer is "cached", not a number, and the caller says so.
+    # LOWERING THE CEILING DOES NOT FIX IT EITHER. The counter on the line is cumulative for the
+    # WHOLE event, cache-hit tokens included, and it was measured on the real log (2026-12-10):
+    #
+    #     reading the prompt: 24,576 of 26,669 tokens, 9 s so far   -> 2,730 tok/s
+    #     reading the prompt: 26,664 of 26,669 tokens, 11 s so far  -> 2,424 tok/s
+    #
+    # A fresh event on this box reads 8,192 tokens per 7-9 s (~1,000 tok/s), so 24,576 tokens in
+    # 9 s is impossible: ~24k of those tokens were conversation-cache hits counted instantly at
+    # t=0, and the division charges them to the 9 seconds. The true rate is only visible BETWEEN
+    # two lines: (26,664 - 24,576) tokens over (11 - 9) s = 1,044 tok/s. That is what
+    # _attach_prefill_rates computes in read_status, once it can see neighbouring lines. The
+    # single-line values below stay as a parse-level record of what the line itself says; the
+    # ceiling marks the fully-cached case (the whole prompt counted in about a second), and
+    # anything else is left for the windowed pass to decide honestly.
     prefill_speed = None
     prefill_cached = False
     if prompt_tokens and elapsed:
@@ -180,6 +192,9 @@ def parse_line(line: str) -> dict | None:
         "tool": tool,
         "tokens": tokens,
         "prompt_tokens": prompt_tokens,
+        # The "of N tokens" half of a prefill line: the whole prompt being read. Two lines of one
+        # prefill event share it; a different event has a different prompt and a different N.
+        "prompt_total": budget if phase == "reading the prompt" else None,
         "budget": budget,
         "speed": speed,
         "no_speed": no_speed,
@@ -207,6 +222,78 @@ def _line_index(records: list[dict], target: dict) -> int:
     return -1
 
 
+def _prefill_event_prev(records: list[dict], index: int) -> dict | None:
+    """The prefill line that belongs to the SAME event as records[index], or None.
+
+    One line of a prefill event can never carry its own rate (see parse_line), so the rate has to
+    come from two lines of one event. "One event" is decided here, structurally: same "of N"
+    prompt size, and no `done` line in between. A `done` always closes a turn, and a different
+    prompt size always means a different request, so either one ends the search. Other phase
+    lines are skipped: an event's lines are printed at batch boundaries and nothing else runs
+    between them.
+    """
+    record = records[index]
+    total = record.get("prompt_total")
+    if record.get("phase") != "reading the prompt" or total is None:
+        return None
+    for j in range(index - 1, -1, -1):
+        other = records[j]
+        if other.get("phase") == "done":
+            return None
+        if other.get("phase") != "reading the prompt":
+            continue
+        if other.get("prompt_total") != total:
+            # A previous event's line. Linking across events would divide one request's tokens
+            # by another request's clock.
+            return None
+        if other.get("elapsed") is not None and record.get("elapsed") is not None:
+            if float(other["elapsed"]) < float(record["elapsed"]):
+                return other
+    return None
+
+
+def _attach_prefill_rates(records: list[dict]) -> None:
+    """Replace the single-line prefill figures with the windowed delta rate, in place.
+
+    The rate of a prefill event is (tokens now - tokens at the previous line of the same event)
+    over (seconds now - seconds at that line). Measured on the real log, that is ~1,000 tok/s on
+    a fresh read and the honest figure on a partially cached one, where the single-line division
+    printed 2,400-3,100 tok/s by charging conversation-cache hits to the reading clock.
+
+    The first line of an event has no previous line, so it gets no rate, with one exception the
+    row already relied on: if the whole prompt was counted in about a second (single-line rate
+    above PREFILL_RATE_CEILING) that is a fully cached prefill and the chip says "cached".
+    Anything else on a first line stays silent until the second line arrives, a second to a few
+    seconds later. Silence for a few seconds beats a number the hardware did not do.
+    """
+    for index, record in enumerate(records):
+        if record.get("phase") != "reading the prompt":
+            continue
+        prev = _prefill_event_prev(records, index)
+        if prev is None:
+            if not record.get("prefill_cached"):
+                # First line of an event, not provably cached: no rate until a delta exists.
+                record["prefill_speed"] = None
+            continue
+        try:
+            dt = float(record["elapsed"]) - float(prev["elapsed"])
+            dtok = int(record["prompt_tokens"]) - int(prev["prompt_tokens"])
+        except (TypeError, ValueError):
+            continue
+        if dt <= 0 or dtok < 0:
+            # Same-second lines, or a counter that went backwards. No measurement to make.
+            continue
+        rate = dtok / dt
+        if rate > PREFILL_RATE_CEILING:
+            # A cache chunk finished inside this interval (cache hits are counted instantly,
+            # so a 16k-token hit lands as one line-to-line jump). That is reuse, not speed.
+            record["prefill_cached"] = True
+            record["prefill_speed"] = None
+        else:
+            record["prefill_cached"] = False
+            record["prefill_speed"] = round(rate, 1)
+
+
 def read_status(path: Path | str, max_lines: int = DEFAULT_LINES, max_age: int = 30) -> dict:
     """The most recent running line, plus the last completed turn.
 
@@ -218,6 +305,9 @@ def read_status(path: Path | str, max_lines: int = DEFAULT_LINES, max_age: int =
     lines = tail(log_path, max_lines)
     records = [parse_line(line) for line in lines]
     records = [record for record in records if record]
+    # The prefill rate needs neighbouring lines to be a measurement instead of an average that
+    # charges cache hits to the reading clock. Done once here, over the whole window.
+    _attach_prefill_rates(records)
 
     # THE NEWEST LINE WINS, AND A FINISHED TURN IS NOT RUNNING.
     #

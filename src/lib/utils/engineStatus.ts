@@ -83,6 +83,12 @@ export function engineChips(value: EngineStatusResponse | null, settings: Record
 	// this the one phase where watching the rate matters most was the one phase with no rate on the
 	// row: the chip fell through to "no speed" and read as though the engine were stalled while it
 	// was busy reading a million-token prompt. The rate now comes from the line's own two figures.
+	//
+	// AND ONE LINE NEVER CARRIED A REAL RATE. The counter on a prefill line is cumulative for the
+	// whole event including conversation-cache hits, which are counted instantly, so dividing one
+	// line's figures charged cached tokens to the reading clock and printed 2,400-3,100 tok/s on
+	// reads the hardware does at ~1,000. The backend now reports the windowed delta between two
+	// lines of the same event instead, which is the only figure a prefill can prove.
 	const shownPhase = statusSource.phase === 'reading the prompt' ? 'prefill' : statusSource.phase;
 	const phase = statusSource.tool ? `${shownPhase} ${statusSource.tool}` : shownPhase;
 	const engineRate = statusSource.speed ?? statusSource.prefill_speed ?? null;
@@ -108,7 +114,7 @@ export function engineChips(value: EngineStatusResponse | null, settings: Record
 			value: `${engineRate} tok/s`,
 			title:
 				statusSource.prefill_speed && !statusSource.speed
-					? `Prompt tokens read over seconds spent reading, ${rateLabel}. The engine prints no rate on a prefill line, so these are its two figures divided, not a measured rate`
+					? `Prompt tokens read between the last two engine log lines, ${rateLabel}. A windowed rate: one line's counter minus the previous line's, over the seconds between them. The engine prints no rate on a prefill line, and a single line's figures would charge cached tokens to the reading clock`
 					: `Engine's own rate from its log, ${rateLabel}. It updates about once a second, so it lags the live arrival rate. Hidden when the token source is set to live only${ageSuffix}`
 		});
 	} else if (rateAllowed && statusSource.no_speed) {
