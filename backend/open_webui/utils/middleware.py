@@ -2736,14 +2736,27 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     except HTTPException:
         raise
     except Exception:
-        log.exception('EX context window shaping failed; falling back to the unshaped request')
-        for block in reversed(ex_context_blocks):
-            try:
-                form_data['messages'] = [
-                    {'role': block.get('role') or 'system', 'content': block['content']}
-                ] + form_data.get('messages', [])
-            except Exception:
-                pass
+        # NO HEAD-PREPEND FALLBACK. This branch used to re-prepend every ex_context_block at the
+        # HEAD of the message list whenever shaping raised. That is the single most expensive thing
+        # the shaping path could do: it rewrites the bytes the engine matches first, so the whole
+        # transcript is re-prefilled instead of just the new turn, and it did it silently, on a
+        # path whose only failure signal was a log line. It fired 25 times in the log on
+        # 2026-12-08 alone, every one of those turns paying a full cold read.
+        #
+        # The honest behaviour is the opposite: if shaping fails, SEND NOTHING THAT WAS BUILT BY
+        # THE FAILED PASS, keep the message list exactly as it was, and say so. The context blocks
+        # are an enrichment, and losing one is a smaller harm than re-prefilling a 200k prompt
+        # mid-conversation. If the blocks matter, the tail injection below is the only place they
+        # belong, and it is the thing that did not run.
+        log.exception(
+            'EX context window shaping failed; sending the message list unchanged. '
+            'Context blocks were NOT injected (injecting them at the head would re-prefill '
+            'the whole transcript). Report this traceback; the turn is unshaped.'
+        )
+        try:
+            metadata['exShapeFailed'] = True
+        except Exception:
+            pass
 
     form_data['messages'] = sanitize_tool_pairs(form_data['messages'])
     history_messages = [message for message in form_data['messages'] if message.get('role') != 'system']

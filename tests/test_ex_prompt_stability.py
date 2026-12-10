@@ -249,6 +249,31 @@ def main():
 
     # ---------------------------------------------------------------------------------------
     print()
+    print("NO HEAD-PREPEND IN THE REQUEST PATH")
+    # The shaping exception fallback used to re-prepend every context block at the head of the
+    # message list. That rewrites the bytes the engine matches first, so a failure that should
+    # have cost nothing cost a full re-prefill of the transcript. It fired 25 times in one day's
+    # log. The guard here is the shape of the code, not a behaviour, because the whole point is
+    # that this path must stay unreachable.
+    mw = (BACKEND / "utils" / "middleware.py").read_text(encoding="utf-8")
+    # Look for a message-list expression with the block prepended in front of the existing list.
+    head_prepends = [
+        line for line in mw.splitlines()
+        if "{'role': block" in line and "+ form_data.get('messages', [])" in line
+    ]
+    check(
+        "shaping failure does not head-prepend context blocks",
+        not head_prepends,
+        f"found {head_prepends[:1]}",
+    )
+    check(
+        "the unshaped-send path is what the failure branch does now",
+        "sending the message list unchanged" in mw,
+        "the fallback no longer states that it leaves the list alone",
+    )
+
+    # ---------------------------------------------------------------------------------------
+    print()
     print(f"{len(PASSED)} passed, {len(FAILED)} failed")
     for name, detail in FAILED:
         print(f"  FAILED: {name}")

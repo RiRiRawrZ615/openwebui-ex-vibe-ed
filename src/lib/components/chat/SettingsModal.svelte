@@ -261,7 +261,9 @@
 			id: 'setup',
 			titleKey: 'settings.personal.setup.title',
 			title: $i18n.t('settings.personal.setup.title'),
-			searchPrefixes: ['settings.personal.vibes.sections.install', 'settings.personal.vibes.sections.import', 'settings.personal.vibes.setup']
+			// 'settings.personal.vibes.sections.import' was dropped with the database import
+			// section: it wrote into the chat tables, and a settings tab must not do that.
+			searchPrefixes: ['settings.personal.vibes.sections.install', 'settings.personal.vibes.setup']
 		},
 		{
 			id: 'themes',

@@ -20,6 +20,16 @@
 
   4. Write actions need `ex.allowInstall`. The backend enforces it; the switch here is honest about
      that rather than hiding the controls.
+
+  5. THE DATABASE IMPORT SECTION IS GONE (2026-12-10), and it is not coming back to a settings tab.
+     It ran `import_tables`, whose PREFERRED_TABLES list is user, folder, chat, chat_message,
+     knowledge, knowledge_file, function, prompt, tool, note. So it wrote straight into the chat
+     and chat_message tables from the UI, which is the one thing this fork has decided no settings
+     control may do: nothing here touches a conversation. It also duplicated a workflow that
+     already has a script, owv-sync, with a schema guard that this section never had.
+
+     What remains is machine setup: which engines exist on this box, and a plan for the ones that
+     do not. Nothing in this tab reads or writes a chat.
 -->
 <script lang="ts">
 	import { getContext, onMount } from 'svelte';
@@ -37,9 +47,7 @@
 		getExInstallPlan,
 		getExDiscover,
 		postExDiscoverManual,
-		runExImport,
 		type ExDiscoverReport,
-		type ExImportReport,
 		type ExInstallPlan
 	} from '$lib/apis/ex';
 	import { resolveExSettings } from '$lib/utils/exSettings';
@@ -63,11 +71,6 @@
 	let manualPath = $state('');
 	let manualBusy = $state(false);
 
-	let importSource = $state('');
-	let importTarget = $state('');
-	let importForce = $state(false);
-	let importing = $state(false);
-	let importReport: ExImportReport | null = $state(null);
 
 	const saveEx = async (patch: Record<string, any>) => {
 		try {
@@ -123,22 +126,6 @@
 			await probe();
 		}
 		manualBusy = false;
-	};
-
-	const runImport = async (dryRun: boolean) => {
-		importing = true;
-		const res = await runExImport(localStorage.token, {
-			source: importSource,
-			target: importTarget,
-			dryRun,
-			force: !dryRun && importForce
-		});
-		if ('error' in res) {
-			importReport = { error: `${res.error}` } as ExImportReport;
-		} else {
-			importReport = res;
-		}
-		importing = false;
 	};
 
 	onMount(() => {
@@ -311,98 +298,5 @@
 		{/if}
 	</UserSettingSection>
 
-	<UserSettingSection title={$i18n.t('settings.personal.vibes.sections.import.title')}>
-		<p class="mb-2 text-[0.6875rem] text-gray-500 dark:text-gray-400">
-			{$i18n.t('settings.personal.vibes.import.readOnly.description')}
-		</p>
 
-		<UserSettingRow
-			let:labelId
-			label={$i18n.t('settings.personal.vibes.import.source.label')}
-		>
-			<input
-				type="text"
-				id={`${labelId}-control`}
-				bind:value={importSource}
-				placeholder="~/.open-webui/webui.db"
-				aria-label={$i18n.t('settings.personal.vibes.import.source.label')}
-				class="h-7 w-48 rounded-lg border border-gray-100/50 bg-gray-50/40 px-2 text-xs text-gray-700 outline-hidden focus:border-blue-400 dark:border-white/[0.04] dark:bg-white/[0.03] dark:text-gray-300"
-			/>
-		</UserSettingRow>
-
-		<UserSettingRow
-			let:labelId
-			label={$i18n.t('settings.personal.vibes.import.target.label')}
-			description={$i18n.t('settings.personal.vibes.import.target.description')}
-		>
-			<input
-				type="text"
-				id={`${labelId}-control`}
-				bind:value={importTarget}
-				placeholder="defaults to the fork data dir"
-				aria-label={$i18n.t('settings.personal.vibes.import.target.label')}
-				class="h-7 w-48 rounded-lg border border-gray-100/50 bg-gray-50/40 px-2 text-xs text-gray-700 outline-hidden focus:border-blue-400 dark:border-white/[0.04] dark:bg-white/[0.03] dark:text-gray-300"
-			/>
-		</UserSettingRow>
-
-		<UserSettingRow
-			let:labelId
-			label={$i18n.t('settings.personal.vibes.import.force.label')}
-			description={$i18n.t('settings.personal.vibes.import.force.description')}
-		>
-			<Switch
-				state={importForce}
-				ariaLabelledbyId={labelId}
-				on:change={(e) => {
-					importForce = e.detail;
-				}}
-			/>
-		</UserSettingRow>
-
-		<div class="flex items-center gap-3">
-			<button
-				class="text-xs text-gray-500 transition-colors hover:text-gray-900 dark:text-gray-500 dark:hover:text-white"
-				type="button"
-				on:click={() => runImport(true)}
-			>
-				{$i18n.t('settings.personal.vibes.import.dryRun.label')}
-			</button>
-			<button
-				class="text-xs text-gray-500 transition-colors hover:text-gray-900 dark:text-gray-500 dark:hover:text-white"
-				type="button"
-				on:click={() => runImport(false)}
-			>
-				{$i18n.t('settings.personal.vibes.import.run.label')}
-			</button>
-		</div>
-
-		{#if importing}
-			<div class="flex items-center gap-2 text-xs text-gray-500">
-				<Spinner />
-				{$i18n.t('Loading')}
-			</div>
-		{:else if importReport}
-			<div class="text-xs text-gray-700 dark:text-gray-300">
-				{#if importReport.error}
-					<p class="text-red-600 dark:text-red-400">{importReport.error}</p>
-				{:else}
-					<p class="text-gray-500 dark:text-gray-400">
-						{importReport.rows} rows over {Object.keys(importReport.tables ?? {}).length} tables
-					</p>
-					<ul class="flex flex-col gap-1 mt-1">
-						{#each Object.entries(importReport.tables ?? {}) as [table, info] (table)}
-							<li class="font-mono">
-								{table}: {info.rows} rows{info.attempted ? ` (attempted ${info.attempted})` : ''}
-							</li>
-						{/each}
-					</ul>
-					{#if (importReport.skipped ?? []).length}
-						<p class="mt-1 text-gray-500 dark:text-gray-400">
-							skipped: {(importReport.skipped ?? []).join(', ')}
-						</p>
-					{/if}
-				{/if}
-			</div>
-		{/if}
-	</UserSettingSection>
 </div>
