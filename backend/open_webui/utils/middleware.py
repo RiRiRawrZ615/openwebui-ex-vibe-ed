@@ -3481,9 +3481,27 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     metadata['base_user_prompt'] = get_last_user_message(form_data['messages'])
     metadata['sources'] = sources[:] if sources else []
 
-    # If context is not empty, insert it into the messages
-    if sources and prompt:
-        form_data['messages'] = await apply_source_context_to_messages(request, form_data['messages'], sources, prompt)
+    # RAG SOURCE CONTEXT IS DISABLED. Never inject retrieval into a conversation.
+    #
+    # Two hard reasons, both measured on this fork (2026-12-10):
+    #
+    #   1. IT BREAKS THE PROMPT CACHE. apply_source_context_to_messages prepends the context
+    #      into the NEWEST user message. On the turn a source is attached that is message 1, so
+    #      message 1's bytes carry the whole rag.template. On the next turn the newest message
+    #      has moved, so message 1 reverts to the plain question. An EARLIER message's bytes
+    #      changing between two requests means the prefix diverges at the first user turn and
+    #      NOTHING caches. Measured: sources on, 3 consecutive turns, 0.0% reuse on every turn.
+    #      Attached files alone (no sources) reuse 98.9%.
+    #
+    #   2. IT PUTS A 1475-CHAR INSTRUCTION BLOCK IN THE USER'S MOUTH. rag.template is a
+    #      citation rulebook ("incorporating inline citations in the format [id]", with a
+    #      worked example) prepended to the user's own sentence. The model then reads citation
+    #      policy on turns where nobody asked for citations.
+    #
+    # Retrieval remains available to the model as a TOOL, where it is the model's own choice and
+    # its output belongs to a tool message. It is never pushed into the prompt by the harness.
+    metadata['sources'] = []
+    sources = []
 
     # If there are citations, add them to the data_items
     sources = [
@@ -6795,25 +6813,6 @@ async def streaming_chat_response_handler(response, ctx):
                                     source_ids,
                                     include_content=False,
                                 )
-                                source_context = source_context.strip()
-                                if source_context:
-                                    rag_content = await rag_template(
-                                        await Config.get('rag.template'),
-                                        source_context,
-                                        user_message,
-                                    )
-                                    if RAG_SYSTEM_CONTEXT:
-                                        form_data['messages'] = add_or_update_system_message(
-                                            rag_content,
-                                            form_data['messages'],
-                                            append=True,
-                                        )
-                                    else:
-                                        form_data['messages'] = add_or_update_user_message(
-                                            rag_content,
-                                            form_data['messages'],
-                                            append=False,
-                                        )
                             tool_call_sources.clear()
 
                         await emit_output()

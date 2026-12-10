@@ -265,8 +265,15 @@ def replace_messages_variable(
 # Let the context given here not distort the question,
 # but illuminate it, so that the answer serves the one who asked.
 async def rag_template(template: str, context: str, query: str):
+    # NEUTRALISED: the harness no longer injects retrieval into a conversation.
+    #
+    # Both callers that put this output into a chat are disabled, because prepending a context
+    # block into the newest user message changed an EARLIER message's bytes between turns and
+    # dropped prompt reuse to 0.0% for the whole session. This function is kept as a pass-through
+    # so any remaining non-chat caller still works, and it no longer substitutes DEFAULT_RAG_TEMPLATE
+    # (a 1475-char citation rulebook) when the configured template is empty.
     if template.strip() == '':
-        template = DEFAULT_RAG_TEMPLATE
+        template = '[context]'
 
     template = await prompt_template(template)
 

@@ -133,7 +133,7 @@ IDENTITY_CEILING = 0.50
 # about any other subject got in. That is the original bug one level down: not one PATH crowding
 # out everything, but one SUBJECT doing it. Diversity across subjects is what a memory block
 # needs, so a family is capped in both rows and characters.
-MAX_PER_FAMILY_ROWS = 6
+MAX_PER_FAMILY_ROWS = 3   # general per-subject cap: one subject may not take the block
 PINNED_FAMILY_ROWS = 12  # identity and members directory: more rows, because this is what must never be wrong
 MAX_PER_FAMILY_FRACTION = 0.22
 
@@ -313,7 +313,14 @@ def build(
     # make a failing test pass rather than fixing the behaviour: it let six rows about six friends
     # through while every other subject was capped at three. A pin guarantees the SUBJECT appears;
     # the cap decides how many rows OF IT, and that should not depend on which list it is on.
-    identity_family_cap = PINNED_FAMILY_ROWS
+    # The raised cap applies ONLY to the families that state WHO THE USER IS.
+    #
+    # user/social/friends is pinned too, and giving it the raised cap let 12 rows about
+    # friends through while every other subject was capped, which is the one-subject flood
+    # this module exists to prevent. Pinned means the SUBJECT appears; it does not mean every
+    # row about it outranks every other subject.
+    IDENTITY_GRADE_FAMILIES = ('user/identity', 'system/members')
+    identity_family_cap = MAX_PER_FAMILY_ROWS   # non-identity pinned families: the general cap
 
     for row in pinned:
         path = str(row.get("path") or "")
@@ -328,7 +335,8 @@ def build(
                 "reason": "identity ceiling",
             })
             continue
-        if pinned_family_rows.get(fam, 0) >= identity_family_cap:
+        row_cap = PINNED_FAMILY_ROWS if fam in IDENTITY_GRADE_FAMILIES else identity_family_cap
+        if pinned_family_rows.get(fam, 0) >= row_cap:
             result.dropped.append({
                 "path": path,
                 "tier": TIER_NAMES[TIER_IDENTITY],

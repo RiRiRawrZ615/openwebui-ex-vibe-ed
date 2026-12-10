@@ -328,7 +328,7 @@ def model_allows_memory(model: dict | None) -> bool:
 
 
 
-def add_memory_context(request, form_data: dict, user, model: dict | None = None):
+async def add_memory_context(request, form_data: dict, user, model: dict | None = None):
     if not model_allows_memory(model):
         return form_data
 
