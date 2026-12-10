@@ -324,9 +324,13 @@ async def get_async_tool_function_and_apply_extra_params(
             return await partial_func(*args, **coerce_kwargs(kwargs))
 
     else:
-        # Make it a coroutine function when it is not already
+        # Make it a coroutine function when it is not already, but run the sync
+        # body in a worker thread. Called inline on the event loop, a sync tool
+        # that blocks (sleep-polls, urllib, ssh) freezes the whole process for
+        # its duration: socket.io heartbeats go unanswered and the browser shows
+        # itself disconnected until the tool returns (2026-12-09).
         async def new_function(*args, **kwargs):
-            return partial_func(*args, **coerce_kwargs(kwargs))
+            return await asyncio.to_thread(partial_func, *args, **coerce_kwargs(kwargs))
 
     update_wrapper(new_function, function)
     new_function.__signature__ = new_sig

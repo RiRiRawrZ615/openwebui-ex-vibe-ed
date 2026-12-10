@@ -1943,6 +1943,27 @@ def _deterministic_data_uri(raw: bytes, content_type: str) -> str:
     return "data:%s;base64,%s" % (mime, base64.b64encode(raw).decode("utf-8"))
 
 
+async def _owv_stored_image_bytes(file_id: str):
+    """Read an image OWV stored itself (tool results, uploads) by its /api/v1/files id.
+
+    The engine reads data: URLs, http(s) URLs and real local paths only, so a relative
+    /api/v1/files/... reference reaching it 400s; resolve it to bytes here instead.
+    """
+    from open_webui.models.files import Files
+    from open_webui.storage.provider import Storage
+
+    file = await Files.get_file_by_id(file_id)
+    if file is None or not file.path:
+        return None, ""
+    path = await asyncio.to_thread(Storage.get_file, file.path)
+    candidate = pathlib.Path(path)
+    if not candidate.is_file():
+        return None, ""
+    raw = await asyncio.to_thread(candidate.read_bytes)
+    content_type = (file.meta or {}).get('content_type') or mimetypes.guess_type(str(candidate))[0] or ""
+    return raw, content_type
+
+
 async def _stable_image_data_uri(url: str, user=None) -> str | None:
     """Return a data URI for an image URL, stable across calls. None when it cannot be produced."""
     if not isinstance(url, str) or not url:
@@ -1967,8 +1988,19 @@ async def _stable_image_data_uri(url: str, user=None) -> str | None:
 
     raw = None
     content_type = ""
+    owv_stored = re.match(r"^/api/v1/files/([A-Za-z0-9_-]+)/content(?:[/?].*)?$", url)
+    if owv_stored:
+        try:
+            raw, content_type = await _owv_stored_image_bytes(owv_stored.group(1))
+        except Exception:
+            log.debug("image fetch failed for %s; leaving the message as stored", url)
+            return None
+        if not raw:
+            return None
     try:
-        if url.startswith("http"):
+        if raw is not None:
+            pass
+        elif url.startswith("http"):
             # Same fetch path the stock conversion used, including the SSRF validation.
             import aiohttp
 

@@ -248,7 +248,14 @@ class ChatMessageTable:
         if 'role' in data:
             message.role = data['role']
         if 'parent_id' in data or 'parentId' in data:
-            message.parent_id = data.get('parent_id') or data.get('parentId')
+            incoming_parent_id = data.get('parent_id') or data.get('parentId')
+            # A null parent in an update payload must not erase a known link: the
+            # frontend's sanitizeHistory synthesizes parentId=null for messages the
+            # API delivered without the key, and periodic chat saves would otherwise
+            # cement that null back into the row and orphan the whole parent chain.
+            # Null stays valid only where no parent is known yet (true roots).
+            if incoming_parent_id is not None or message.parent_id is None:
+                message.parent_id = incoming_parent_id
         if 'content' in data:
             message.content = data.get('content')
         if 'output' in data:

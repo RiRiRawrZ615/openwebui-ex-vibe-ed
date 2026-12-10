@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import os
 import random
 import sys
 import time
@@ -212,6 +213,29 @@ async def generate_chat_completion(
     bypass_filter: bool = False,
     bypass_system_prompt: bool = False,
 ):
+    # Temporary diagnostic: dump the exact outgoing prompt so a prompt-cache regression can be
+    # traced to the body the engine actually receives. Gated on an env var; harmless when unset.
+    if os.environ.get('EX_DUMP_PAYLOAD'):
+        try:
+            import json as _json, time as _time
+            _msgs = form_data.get('messages') or []
+            _rec = {
+                'ts': _time.strftime('%H:%M:%S'),
+                'n': len(_msgs),
+                'roles': [m.get('role') for m in _msgs],
+                'head': str((_msgs[0] or {}).get('content'))[:120] if _msgs else '',
+                'tail': str((_msgs[-1] or {}).get('content'))[:120] if _msgs else '',
+                'chars': sum(len(str(m.get('content') or '')) for m in _msgs),
+                'tools': len(form_data.get('tools') or []),
+                'first_full': str((_msgs[0] or {}).get('content'))[:4000] if _msgs else '',
+                'all_roles': [m.get('role') for m in _msgs],
+                'joined': '\n---\n'.join(str(m.get('content'))[:600] for m in _msgs),
+                'sys_count': sum(1 for m in _msgs if m.get('role')=='system'),
+            }
+            with open('/tmp/ex_payloads.jsonl', 'a') as _fh:
+                _fh.write(_json.dumps(_rec) + '\n')
+        except Exception:
+            pass
     log.debug('generate_chat_completion: %s', form_data)
     if BYPASS_MODEL_ACCESS_CONTROL:
         bypass_filter = True

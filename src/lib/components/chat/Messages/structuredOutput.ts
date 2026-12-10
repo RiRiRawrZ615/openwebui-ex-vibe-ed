@@ -196,9 +196,12 @@ function parseJSONStringValue(value: unknown): unknown {
 }
 
 function getInlineFileFromToolOutput(callItem?: OutputItem, resultItem?: OutputItem) {
-	if (!callItem || !resultItem || callItem.name !== 'display_file') {
+	if (!callItem || !resultItem) {
 		return null;
 	}
+	// Not just display_file: any tool whose result is a valid file-card shape gets an
+	// inline card (2026-12-09). The ComfyUI generator emits exactly this shape and has
+	// to display without the model calling display_file again after every generation.
 
 	const args = parseJSONStringValue(callItem.arguments) as Record<string, unknown>;
 	if (!args || typeof args !== 'object') {
