@@ -128,18 +128,14 @@ keep pulsing, which is what made it look like work was still happening.
 			// The line being read is the current one. last_prefill is the fallback for the case where
 			// the tail window has already rolled past the prefill lines of a fast read.
 			const pf = s?.prompt_tokens ? s : (value.last_prefill ?? s);
-			// A prefill line carries no tok/s field, so the rate is the backend's division of the two
-			// figures the line does carry. Shown because a prefill with no rate reads as a stall: the
-			// chip sat there saying "reading 210,841/210,845" with nothing moving while the engine was
-			// in fact reading at 2,000+ tokens a second.
-			const rate = s?.prefill_speed ?? pf?.prefill_speed ?? null;
+			// NO TOK/S DURING PREFILL (RiRi, 2026-12-10). The progress bar and the fill count already
+			// show the read, and a rate on top of that is the one figure the log cannot prove: the
+			// prefill counter counts conversation-cache hits instantly, so any division that includes
+			// them overstates the read rate no matter how carefully the window is drawn. The rule is
+			// phase-scoped on purpose: hidden during prefill ONLY. Answering keeps its tok/s.
 			return {
 				label: 'prefill',
-				value: pf?.tokens
-					? rate
-						? `${figure(pf.tokens)}/${figure(pf.budget)} ${rate} tok/s`
-						: `${figure(pf.tokens)}/${figure(pf.budget)}`
-					: 'reading',
+				value: pf?.tokens ? `${figure(pf.tokens)}/${figure(pf.budget)}` : 'reading',
 				bar: fraction(pf),
 				tone: 'prefill',
 				active: true,

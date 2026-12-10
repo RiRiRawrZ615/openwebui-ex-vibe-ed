@@ -90,8 +90,17 @@ export function engineChips(value: EngineStatusResponse | null, settings: Record
 	// reads the hardware does at ~1,000. The backend now reports the windowed delta between two
 	// lines of the same event instead, which is the only figure a prefill can prove.
 	const shownPhase = statusSource.phase === 'reading the prompt' ? 'prefill' : statusSource.phase;
+	const isPrefillPhase = shownPhase === 'prefill';
 	const phase = statusSource.tool ? `${shownPhase} ${statusSource.tool}` : shownPhase;
 	const engineRate = statusSource.speed ?? statusSource.prefill_speed ?? null;
+
+	// NO PREFILL RATE ON THIS ROW EITHER (RiRi, 2026-12-10, same rule as EnginePulse). While the
+	// phase is 'reading the prompt', no rate chip is pushed at all. The progress readout already
+	// carries the phase, and the prefill rate is the one figure the log cannot prove: cache hits
+	// are counted instantly, so every division that includes them overstates the read rate. The
+	// windowed-delta computation above still runs, because the stale last-turn path can report a
+	// completed prefill turn's honest figure, but during the read itself the chip stays off. The
+	// rule is phase-scoped: answering and thinking keep their rates.
 	// On a stale log the figure is the last COMPLETED turn's rate. Saying "during done" would be
 	// meaningless, so it is described as what it is.
 	const rateLabel = stale ? `last turn (${statusSource.elapsed ?? '?'} s)` : `during ${phase}`;
@@ -102,13 +111,13 @@ export function engineChips(value: EngineStatusResponse | null, settings: Record
 	// second. Dividing those two produced 38,618 tok/s on the chip, which is not a speed the
 	// hardware has. The backend now flags that case instead of dividing, and the chip says
 	// "cached" rather than printing a fake number.
-	if (rateAllowed && statusSource.prefill_cached) {
+	if (!isPrefillPhase && rateAllowed && statusSource.prefill_cached) {
 		chips.push({
 			label: 'prefill',
 			value: 'cached',
 			title: 'The prompt was already in the KV cache, so there is no read rate to report. A cached prefill is not a speed.'
 		});
-	} else if (rateAllowed && engineRate) {
+	} else if (!isPrefillPhase && rateAllowed && engineRate) {
 		chips.push({
 			label: 'engine',
 			value: `${engineRate} tok/s`,
@@ -117,7 +126,7 @@ export function engineChips(value: EngineStatusResponse | null, settings: Record
 					? `Prompt tokens read between the last two engine log lines, ${rateLabel}. A windowed rate: one line's counter minus the previous line's, over the seconds between them. The engine prints no rate on a prefill line, and a single line's figures would charge cached tokens to the reading clock`
 					: `Engine's own rate from its log, ${rateLabel}. It updates about once a second, so it lags the live arrival rate. Hidden when the token source is set to live only${ageSuffix}`
 		});
-	} else if (rateAllowed && statusSource.no_speed) {
+	} else if (!isPrefillPhase && rateAllowed && statusSource.no_speed) {
 		chips.push({ label: 'engine', value: 'no speed', title: 'The log line for this turn carries no speed, so no rate is inferred from it' });
 	}
 
