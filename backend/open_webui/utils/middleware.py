@@ -7121,6 +7121,21 @@ async def streaming_chat_response_handler(response, ctx):
                                     current_usage = await stream_body_handler(res, new_form_data)
                                 finally:
                                     log_model_usage(request, user, form_data['model'], current_usage)
+                                    # ROLL THE ROUND INTO THE TURN TOTAL.
+                                    #
+                                    # `current_usage` describes ONE provider call and is rebound on
+                                    # every tool round, so the last assignment is only the final
+                                    # round of the turn. The final save used to reference a bare
+                                    # `usage` that was seeded once from the stored message and only
+                                    # ever updated on the no-usage error path, so on a normal turn it
+                                    # stayed None and the save wrote no usage at all.
+                                    #
+                                    # That is why ~40% of finished assistant rows in the live db
+                                    # have usage=null, and the pattern fits exactly: the earliest
+                                    # round of each agentic turn gets counted and nothing after it
+                                    # does.
+                                    if isinstance(current_usage, dict) and current_usage:
+                                        usage = merge_usage(usage, current_usage)
 
                                     # The engine's own count for the list this gate measured is the only
                                     # way to know whether the projection matches the tokenizer. Pair the

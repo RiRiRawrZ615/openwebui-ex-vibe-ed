@@ -1091,10 +1091,29 @@
 
 							<!-- Stats belong under the answer, not above it. Above, the row pushed the text
 							     down a line and read as a header for the reply instead of a note about it. -->
+							<!-- A finished message ALWAYS gets a row, even with no usage block.
+							     It used to render only when message.usage existed, so any turn whose usage
+							     never landed showed nothing at all: no stats, no way to tell a missing
+							     figure from a hidden row. 26% of assistant rows in the live db have
+							     usage=null (3317 of 4483 done rows carry it), which is why finished
+							     chats appeared to have lost their stats entirely.
+							     The row is also the thing that reports the engine chips, and those are
+							     read from the engine log at render time, so they are available whatever
+							     the stored usage says. An empty usage dict lets StatsRow draw the engine
+							     chips alone; StatsRow already hides itself when the chip list is empty
+							     after gating, so a chat with every stat switched off still shows nothing.
+							     toStatsNote marks the row as usage-less so the tooltip can say so instead
+							     of the row silently pretending the figures are zero. -->
 							{#if exLive && hasResponseContent}
 								<StatsRow stats={exLive.stats} approximate={true} windowTokens={exWindowTokens} windowInfo={exWindowInfo} engineChips={exEngineChips} tokenSource={exSettings.statsTokenSource} />
-							{:else if exStats && message.done && !message.error}
-								<StatsRow stats={exStats} approximate={false} engineChips={exEngineChips} tokenSource={exSettings.statsTokenSource} />
+							{:else if message.done && !message.error}
+								<StatsRow
+									stats={exStats ?? {}}
+									approximate={false}
+									engineChips={exEngineChips}
+									tokenSource={exSettings.statsTokenSource}
+									usageMissing={!exStats || Object.keys(exStats).length === 0}
+								/>
 							{/if}
 						</div>
 					</div>

@@ -1984,6 +1984,15 @@
 							}}
 						/>
 					</div>
+					<!-- Engine phase readout. ABOVE the composer box, on its own line.
+					     It has now been in all three places, so: INSIDE the box it read as a control and
+					     clipped to "engine i..." on a phone; BELOW the box it sat between the composer
+					     and the licence footer, which reads as part of the input's trailing area. Above
+					     the box is where a status belongs: it describes the conversation, not the input,
+					     and it is the last thing read before typing. -->
+					<div class="mx-auto w-full px-1 pb-0.5">
+						<EnginePulse />
+					</div>
 					<form
 						class="w-full flex flex-col gap-1.5 {recording ? 'hidden' : ''}"
 						on:submit|preventDefault={() => {
@@ -3047,12 +3056,6 @@
 							<div class="mb-0.5" />
 						{/if}
 					</form>
-					<!-- Engine phase readout. OUTSIDE the composer box on purpose: inside it, it read as a
-					     control, shared the attachment row, and was clipped to "engine i..." on a phone.
-					     Right-aligned and full-width-wrapped so it aligns with the composer's own edge. -->
-					<div class="mx-auto w-full px-1 pb-1">
-						<EnginePulse />
-					</div>
 				</div>
 			</div>
 		</div>
