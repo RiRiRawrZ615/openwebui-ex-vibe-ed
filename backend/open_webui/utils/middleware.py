@@ -912,20 +912,8 @@ async def process_tool_result(
         and base64_image_uri_is_decodable(tool_result)
     ):
         tool_result_files.append({'type': 'image', 'url': tool_result})
-        # Uniform stash for EVERY caller of process_tool_result: the chat_completion_tools
-        # path, the other result path, and the streaming loop all land here, so image
-        # delivery no longer depends on which handler executed the tool. Cleared per
-        # iteration at the send site. 2026-12-11.
-        if isinstance(metadata, dict):
-            metadata.setdefault('ex_tool_images', []).append(tool_result)
-        # request.state is the topology-agnostic stash: every handler that can run a
-        # tool has request, and chat_completion_tools_handler has no metadata at all.
-        try:
-            request.state.ex_tool_images = list(
-                getattr(request.state, 'ex_tool_images', None) or []
-            ) + [tool_result]
-        except Exception:
-            pass
+        # Image pixels travel as input_image parts on the output item (result builders
+        # below); the success line is the text channel only. 2026-12-11.
         tool_result = f'{tool_function_name}: Image file read successfully.'
 
     if isinstance(tool_result, list):
@@ -1087,11 +1075,6 @@ async def terminal_event_handler(
 async def chat_completion_tools_handler(
     request: Request, body: dict, extra_params: dict, user: UserModel, models, tools
 ) -> tuple[dict, dict]:
-    # Per-request image stash reset: this handler runs once per tool round.
-    try:
-        request.state.ex_tool_images = []
-    except Exception:
-        pass
     async def get_content_from_response(response) -> Optional[str]:
         content = None
         if hasattr(response, 'body_iterator'):
@@ -1162,25 +1145,6 @@ async def chat_completion_tools_handler(
     tools_function_calling_prompt = tools_function_calling_generation_template(template, tools_specs)
     payload = get_tools_function_calling_payload(body['messages'], task_model_id, tools_function_calling_prompt)
 
-    # Tool-returned images ride as a user-role content list on THIS send path too.
-    # This handler has no metadata, so the stash lives on request.state. The main
-    # model has no vision tensors: pixels reach it only through the mmproj
-    # projector path, so delivering the image_url parts is the whole game. 2026-12-11.
-    _st = list(dict.fromkeys(getattr(request.state, 'ex_tool_images', None) or []))
-    if _st:
-        payload['messages'] = list(payload.get('messages') or []) + [
-            {
-                'role': 'user',
-                'content': [
-                    {
-                        'type': 'text',
-                        'text': '[Image(s) returned by a tool in this turn. Read them with vision and answer from them.]',
-                    },
-                    *[{'type': 'image_url', 'image_url': {'url': u}} for u in _st],
-                ],
-            }
-        ]
-        log.info('EX image injection (tools handler): %d tool image(s)', len(_st))
 
     try:
         response = await generate_chat_completion(request, form_data=payload, user=user)
@@ -3915,8 +3879,14 @@ async def resume_tool_calls(request, form_data, user, model, metadata, message) 
             display_files = []
             for file_item in files:
                 if file_item.get('type') == 'image' and file_item.get('url', '').startswith('data:'):
-                    image_url = await store_tool_result_image(request, file_item['url'], metadata, user)
-                    output_parts.append({'type': 'input_image', 'image_url': image_url})
+                    data_uri = file_item['url']
+                    stored_url = await store_tool_result_image(request, data_uri, metadata, user)
+                    # input_image must carry what the engine can read: the data URI.
+                    # The stored relative URL is frontend-only (strata reads data,
+                    # http(s) or local paths, never /api/v1/...). 2026-12-11.
+                    output_parts.append({'type': 'input_image', 'image_url': data_uri})
+                    if stored_url and stored_url != data_uri:
+                        display_files.append({'type': 'image', 'url': stored_url})
                 else:
                     display_files.append(file_item)
                     if file_item.get('type') == 'image' and file_item.get('url'):
@@ -6845,14 +6815,11 @@ async def streaming_chat_response_handler(response, ctx):
                                     stored_url = file_item.get('url') or ''
                                     if engine_url.startswith('data:image/'):
                                         output_parts.append({'type': 'input_image', 'image_url': engine_url})
-                                        metadata.setdefault('ex_iter_images', []).append(engine_url)
                                         if stored_url:
                                             display_files.append(file_item)
                                     elif stored_url:
                                         display_files.append(file_item)
                                         output_parts.append({'type': 'input_image', 'image_url': stored_url})
-                                        if stored_url.startswith('data:image/'):
-                                            metadata.setdefault('ex_iter_images', []).append(stored_url)
                                 else:
                                     display_files.append(file_item)
 
@@ -7085,10 +7052,6 @@ async def streaming_chat_response_handler(response, ctx):
                             # mid turn. Re-measure here, on the list as it will actually go out, and do
                             # not send a request the gate cannot fit.
                             iteration_messages = new_form_data.get('messages') or []
-                            # Per-iteration collector for tool-returned images (input_image site
-                            # fills it, pre-send injection below consumes it). 2026-12-11.
-                            metadata['ex_iter_images'] = []
-                            metadata['ex_tool_images'] = []
                             ex_send_ts = time.time()
 
                             # EX agentic flush. When this is on, the list that goes out is rebuilt from
@@ -7177,43 +7140,9 @@ async def streaming_chat_response_handler(response, ctx):
                                 await emit_message_error(error_content)
                                 break
                             new_form_data['messages'] = shaped_iter
-                            # Tool-returned images ride as a user-role content list: the shape the
-                            # engine's vision path provably consumes (2026-12-11 probe: image_url in
-                            # a message is read by the vision projector). Output-item input_image
-                            # parts never reach the engine, so this is the delivery channel. The
-                            # gate measured before injection; images are few and the window is huge.
-                            _iter_images = list(
-                                dict.fromkeys(
-                                    (metadata.get('ex_iter_images') or [])
-                                    + (metadata.get('ex_tool_images') or [])
-                                    + (getattr(request.state, 'ex_tool_images', None) or [])
-                                )
-                            )
-                            if _iter_images:
-                                # Wire-level evidence for the image delivery chain: if this line
-                                # never appears while a tool returned an image, the collector or
-                                # the injection is broken upstream of the engine. 2026-12-11.
-                                log.info(
-                                    'EX image injection: %d tool image(s) riding as user-role '
-                                    'content list, iteration %s',
-                                    len(_iter_images), tool_call_iterations,
-                                )
-                                new_form_data['messages'] = [
-                                    *new_form_data['messages'],
-                                    {
-                                        'role': 'user',
-                                        'content': [
-                                            {
-                                                'type': 'text',
-                                                'text': '[Image(s) returned by a tool in this turn. Read them with vision and answer from them.]',
-                                            },
-                                            *[
-                                                {'type': 'image_url', 'image_url': {'url': u}}
-                                                for u in _iter_images
-                                            ],
-                                        ],
-                                    },
-                                ]
+                            # Tool images travel as input_image parts on the output item; the stock
+                            # converter (utils/misc.py flush_tool_images) attaches them as image_url
+                            # parts on the tool message, which is the shape strata reads. 2026-12-11.
                             # The tool definitions are counted by the engine. If the fit had to drop
                             # them to make room, the send has to match what was measured; otherwise the
                             # gate reports a number the engine will not agree with, which is exactly the
