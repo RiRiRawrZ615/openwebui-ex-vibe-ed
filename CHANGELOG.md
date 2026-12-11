@@ -8,6 +8,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- Fork section. Entries below this marker describe upstream Open WebUI, not this build. -->
 
 
+## [1.2.0-rc15] - 2026-12-11
+
+The harness retirement release: injected citations are gone, the engine chip is remade,
+prefill stats tell the truth, and finished turns finally save their usage.
+
+### Changed
+
+- **No harness-injected content into a conversation.** The RAG source context and the
+citation template are off, attached files and referenced chats produce no citation block
+anywhere, and tool results are not citation sources: a tool result's whole output used to
+be wrapped in a `<source id>` block and PREPENDED into the user message, rewriting the
+newest message on every tool turn, killing the KV cache, and burying the real request.
+- **Settings: the harness control surface is retired**, and a shaping failure never
+head-prepends a replacement anymore.
+- **Prompt stability: idempotent context joins, and no clock in a tool result.** File
+context is prepended once and never duplicated by a repeated save; timestamps inside tool
+output stopped perturbing the prompt prefix on every turn.
+- **Recall is tiered, deterministic selection** in place of memory retrieval, and
+**EX Memories is one bridge instead of three** that no longer returns empty on a natural
+question.
+- **An image is read natively, not extracted**, and the memory block is capped by the
+window, with caps that stop starving identity.
+
+### Fixed
+
+- **The engine chip is remade** (EnginePulse): an always-on phase chip that reads the
+strata log directly, mounted above the composer as one self-contained element with no
+utility classes, so nothing in it can be silently dropped by a Tailwind purge.
+- **Prefill rates are honest.** A prefill line carries no tok/s field; dividing its two
+figures charged conversation-cache hits to the reading clock and printed 20,000+ tok/s on
+a 1,000 tok/s read. The rate is now a windowed delta between two lines of one event, and
+per RiRi (2026-12-10) no rate chip is shown during prefill at all, phase-scoped:
+answering and thinking keep their rates.
+- **A stale engine log shows the last completed turn's figures** labelled as such, instead
+collapsing to a bare "engine idle" that reported nothing for most of the chip's life.
+- **Newest-line-wins phase resolution.** The old loop picked the newest non-done line and
+the newest done line independently, so a finished turn kept showing "answering 64.2 tok/s"
+for as long as the poll cache lived. If a done line is newer than every running line,
+nothing is running.
+- **Finished turns save their usage.** `current_usage` is rebound per provider call, so
+the bare usage stayed None and the final save wrote no usage: roughly 40 percent of
+finished rows carried `usage=null`. Each round is now rolled into the turn total.
+- **Mobile and streaming:** 96px of dead space under the last message and a missing
+safe-area inset, a streaming crawl, an oversized thinking block (the class went on a
+wrapper, because Markdown has no class prop), a double bar, and the chip below the box.
+
 ## [1.2.0-rc14] - 2026-12-10
 
 One truncated data URI bricked a whole chat; the image guards now refuse fragments.
