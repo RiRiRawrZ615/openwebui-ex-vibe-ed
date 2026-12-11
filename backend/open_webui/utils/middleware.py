@@ -782,6 +782,162 @@ async def store_tool_result_image(request, image_url, metadata, user):
         return image_url
 
 
+# ---------------------------------------------------------------------------
+# Sidecar-as-native vision (2026-12-11).
+# The native image_url path through the chat pipeline proved unreliable (the
+# engine never embedded carried images across a full day of surgery, while the
+# model confabulated over the gap). The local CPU Qwen3.5-0.8B VL sidecar
+# describes images accurately and returns plain text, so the description now
+# rides in the tool result itself and vision no longer depends on image parts.
+# The native parts and the request.state stash stay in place as
+# belt-and-suspenders; the log line records which mode carried what.
+# Override any path/port via EX_VISION_SERVER / EX_VISION_MODEL /
+# EX_VISION_MMPROJ / EX_VISION_PORT env vars.
+_EX_VISION_ENV = {
+    'server': os.environ.get(
+        'EX_VISION_SERVER', str(pathlib.Path.home() / 'llama.cpp-rdna2-fa/build/bin/llama-server')
+    ),
+    'model': os.environ.get(
+        'EX_VISION_MODEL',
+        str(
+            pathlib.Path.home()
+            / 'Documents/AI_Models/vision-qwen3.5-0.8b-Q4_K_M/vision-qwen3.5-0.8b-Q4_K_M.gguf'
+        ),
+    ),
+    'mmproj': os.environ.get(
+        'EX_VISION_MMPROJ',
+        str(
+            pathlib.Path.home()
+            / 'Documents/AI_Models/vision-qwen3.5-0.8b-Q4_K_M/vision-qwen3.5-0.8b-mmproj-Q8_0.gguf'
+        ),
+    ),
+    'port': os.environ.get('EX_VISION_PORT', '8002'),
+}
+
+
+def _ex_sidecar_alive(timeout: float = 1.5) -> bool:
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(
+            f'http://127.0.0.1:{_EX_VISION_ENV["port"]}/v1/models', timeout=timeout
+        ):
+            return True
+    except Exception:
+        return False
+
+
+def _ex_sidecar_spawn(wait_s: int = 90) -> bool:
+    import subprocess
+    import urllib.request
+
+    if not os.path.exists(_EX_VISION_ENV['server']) or not os.path.exists(_EX_VISION_ENV['model']):
+        return False
+    with open('/tmp/prism-sidecar.log', 'ab') as sidecar_log:
+        subprocess.Popen(
+            [
+                _EX_VISION_ENV['server'],
+                '-m',
+                _EX_VISION_ENV['model'],
+                '--mmproj',
+                _EX_VISION_ENV['mmproj'],
+                '--port',
+                _EX_VISION_ENV['port'],
+                '-ngl',
+                '0',
+                '-t',
+                '6',
+                '-c',
+                '8192',
+                '--no-webui',
+            ],
+            stdout=sidecar_log,
+            stderr=sidecar_log,
+            start_new_session=True,
+        )
+    deadline = time.time() + wait_s
+    while time.time() < deadline:
+        time.sleep(1)
+        try:
+            with urllib.request.urlopen(
+                f'http://127.0.0.1:{_EX_VISION_ENV["port"]}/v1/models', timeout=1.5
+            ):
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def _ex_sidecar_describe(data_uri: str) -> Optional[str]:
+    """Describe one image data URI with the local CPU vision sidecar.
+
+    Returns the description text, or None when the sidecar cannot deliver
+    (missing binary/model, failed launch, timeout). Never raises.
+    """
+    import io
+    import urllib.request
+
+    try:
+        if not _ex_sidecar_alive():
+            if not _ex_sidecar_spawn():
+                return None
+        payload_uri = data_uri
+        try:
+            from PIL import Image
+
+            raw = base64.b64decode(data_uri.split(',', 1)[1])
+            img = Image.open(io.BytesIO(raw))
+            if max(img.size) > 1024:
+                img = img.copy()
+                img.thumbnail((1024, 1024))
+                buf = io.BytesIO()
+                is_jpeg = data_uri.startswith('data:image/jpeg')
+                img.save(buf, format='JPEG' if is_jpeg else 'PNG', quality=85)
+                mime = 'image/jpeg' if is_jpeg else 'image/png'
+                payload_uri = f'data:{mime};base64,{base64.b64encode(buf.getvalue()).decode()}'
+        except ImportError:
+            pass
+        except Exception:
+            payload_uri = data_uri
+        body = json.dumps(
+            {
+                'model': os.path.basename(_EX_VISION_ENV['model']),
+                'max_tokens': 1200,
+                'temperature': 0,
+                'messages': [
+                    {
+                        'role': 'user',
+                        'content': [
+                            {
+                                'type': 'text',
+                                'text': (
+                                    'Describe this image literally and completely. Quote all '
+                                    'visible text exactly. Note UI state (loading spinners, '
+                                    'error banners, progress). Do not speculate beyond what is '
+                                    'visible.'
+                                ),
+                            },
+                            {'type': 'image_url', 'image_url': {'url': payload_uri}},
+                        ],
+                    }
+                ],
+            }
+        ).encode()
+        req = urllib.request.Request(
+            f'http://127.0.0.1:{_EX_VISION_ENV["port"]}/v1/chat/completions',
+            data=body,
+            headers={'Content-Type': 'application/json'},
+        )
+        with urllib.request.urlopen(req, timeout=180) as resp:
+            out = json.loads(resp.read().decode())
+        msg = (out.get('choices') or [{}])[0].get('message') or {}
+        text = (msg.get('content') or '').strip()
+        return text or None
+    except Exception as error:
+        log.warning('EX vision: sidecar describe failed: %r', error)
+        return None
+
+
 def _ex_shim_missing_images(messages: list, urls: list) -> list:
     """Stashed image URIs the outgoing messages do NOT already carry as image_url
     parts, i.e. the ones the stock converter path missed. The shim injection uses
@@ -936,7 +1092,25 @@ async def process_tool_result(
             ) + [tool_result]
         except Exception:
             pass
-        tool_result = f'{tool_function_name}: Image file read successfully.'
+        # Sidecar-as-native: the local CPU vision model describes the image and
+        # the text rides in the tool result, so vision does not depend on the
+        # native image_url path. Native parts and the stash above stay in place
+        # as belt-and-suspenders. 2026-12-11.
+        _vision_t0 = time.time()
+        _vision_desc = await asyncio.to_thread(_ex_sidecar_describe, tool_result)
+        if _vision_desc:
+            _vision_ms = int((time.time() - _vision_t0) * 1000)
+            tool_result = (
+                f'{tool_function_name}: Image file read successfully.\n'
+                f'[vision sidecar, {_vision_ms} ms]: {_vision_desc}'
+            )
+            log.info('EX vision: sidecar described image in %d ms (%d chars)', _vision_ms, len(_vision_desc))
+        else:
+            tool_result = (
+                f'{tool_function_name}: Image file read successfully. '
+                '(sidecar unavailable: native image path only)'
+            )
+            log.warning('EX vision: sidecar unavailable, image left to native path only')
 
     if isinstance(tool_result, list):
         if tool_type == 'mcp':  # MCP
@@ -3114,7 +3288,15 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     )
     activated_skill_ids = set(form_data.pop('skill_ids', None) or []) | mentioned_skill_ids
     skill_ids = sorted(activated_skill_ids | set(model.get('info', {}).get('meta', {}).get('skillIds', [])))
-    if payload_tools is None and await Config.get('skills.lazy_loading.enable', False):
+    # Lazy loading (default-on in this fork, 2026-12-11): only mentioned or
+    # activated skills carry full SKILL.md text; the rest ride as a
+    # name+description manifest the model loads on demand via view_skill. The
+    # old gate required payload_tools is None, which never holds for
+    # tool-carrying chats, so every skill was injected in full (~210K tokens
+    # per turn across 85 skills). Set skills.lazy_loading.enable=false in
+    # admin config to restore the old behavior.
+    _skills_lazy_enabled = await Config.get('skills.lazy_loading.enable', True)
+    if _skills_lazy_enabled:
         activated_skill_ids = mentioned_skill_ids
     available_skills = []
     terminal_skills = []
@@ -3148,7 +3330,10 @@ async def process_chat_payload(request, form_data, user, metadata, model):
 
         skill_manifest = ''
         for skill in available_skills:
-            if skill.id in activated_skill_ids or not use_builtin_tools or not model_builtin_tools.get('skills', True):
+            if skill.id in activated_skill_ids or (
+                not _skills_lazy_enabled
+                and (not use_builtin_tools or not model_builtin_tools.get('skills', True))
+            ):
                 from open_webui.models.skills import get_skill_snapshot
 
                 version_id = skill_versions.get(skill.id) or skill.version_id
