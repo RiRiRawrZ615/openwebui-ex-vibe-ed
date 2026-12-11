@@ -1650,6 +1650,8 @@
 						message.done = true;
 					}
 				} else if (type === 'chat:message:delta' || type === 'message') {
+					// Stop authority: a finished message never grows; late deltas are dropped.
+					if (message.done) return;
 					message.content += data.content;
 					// FOLLOW THE STREAMED TEXT.
 					//
@@ -3540,6 +3542,12 @@
 	};
 
 	const responseCompletionEventHandler = (data, message) => {
+		// STOP AUTHORITY, the rule stock enforces in applySequencedCompletionEvent:
+		// a finished message never grows. Deltas still in flight when the user pressed
+		// stop, or events from a turn that completed on another device, must not extend
+		// finished content or re-run render work on it. Without this, stop only stopped
+		// the engine and the client kept playing out what it had already received.
+		if (message?.done) return;
 		message.output = applyResponseStreamEvent(message.output ?? [], data);
 
 		if (data?.type === 'response.output_text.delta') {
@@ -3561,6 +3569,9 @@
 	};
 
 	const chatCompletionEventHandler = async (data, message, chatId, shared = false) => {
+		// Stop authority: see responseCompletionEventHandler. A done message is final;
+		// late events for it are dropped instead of extending it.
+		if (message?.done) return;
 		const { id, done, choices, content, output, sources, selected_model_id, error, usage } = data;
 
 		if (error) {

@@ -37,6 +37,7 @@ from open_webui.env import (
     DATA_DIR,
     CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS,
     CHAT_RESPONSE_STREAM_DELTA_CHUNK_SIZE,
+    CHAT_RESPONSE_STREAM_FLUSH_INTERVAL_MS,
     ENABLE_API_OUTLET_FILTERS,
     ENABLE_CHAT_RESPONSE_BASE64_IMAGE_URL_CONVERSION,
     ENABLE_CHAT_RESPONSE_STREAM_INPLACE_APPEND,
@@ -5277,6 +5278,15 @@ async def streaming_chat_response_handler(response, ctx):
                     last_delta_data = None
                     last_delta_type = None
                     last_delta_key = None
+                    # Time cap on delta events. The chunk-size counter alone lets the
+                    # engine's decode rate set the event rate: at ~62 tok/s the client
+                    # takes ~62 socket events a second, and every one of them costs it
+                    # per-event work that grows with the message and the whole chat
+                    # (component invalidation, token diffing, scroll). On a 250k-token
+                    # chat that is the crawl that survives every client-side throttle.
+                    # Bounding the event rate bounds the client's work per second, so
+                    # the crawl cannot return at any context size. 0 disables the cap.
+                    last_delta_flush_at = time.time()
 
                     def get_response_data_with_full_output_index(response_data: dict):
                         if prior_output and isinstance(response_data.get('output_index'), int):
@@ -5299,6 +5309,7 @@ async def streaming_chat_response_handler(response, ctx):
                         nonlocal last_delta_data
                         nonlocal last_delta_type
                         nonlocal last_delta_key
+                        nonlocal last_delta_flush_at
 
                         if delta_count >= threshold and last_delta_data:
                             await event_emitter(
@@ -5313,6 +5324,7 @@ async def streaming_chat_response_handler(response, ctx):
                             last_delta_data = None
                             last_delta_type = None
                             last_delta_key = None
+                            last_delta_flush_at = time.time()
 
                     async def queue_pending_delta_data(delta_data: dict, delta_type: str):
                         nonlocal delta_count
@@ -5342,6 +5354,17 @@ async def streaming_chat_response_handler(response, ctx):
 
                         if delta_count >= delta_chunk_size:
                             await flush_pending_delta_data(delta_chunk_size)
+                        elif (
+                            CHAT_RESPONSE_STREAM_FLUSH_INTERVAL_MS > 0
+                            and delta_count > 0
+                            and (time.time() - last_delta_flush_at) * 1000
+                            >= CHAT_RESPONSE_STREAM_FLUSH_INTERVAL_MS
+                        ):
+                            # Time-capped flush: whatever accumulated goes out now, so
+                            # the event rate is bounded by the clock, not the decode rate.
+                            # This also bounds the continuing-turn path, where every
+                            # flush serializes the whole output array.
+                            await flush_pending_delta_data(1)
 
                     async def emit_response_completion_event(response_data: dict):
                         nonlocal stream_size
