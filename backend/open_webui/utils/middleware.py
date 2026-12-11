@@ -7144,6 +7144,14 @@ async def streaming_chat_response_handler(response, ctx):
                             # gate measured before injection; images are few and the window is huge.
                             _iter_images = metadata.get('ex_iter_images') or []
                             if _iter_images:
+                                # Wire-level evidence for the image delivery chain: if this line
+                                # never appears while a tool returned an image, the collector or
+                                # the injection is broken upstream of the engine. 2026-12-11.
+                                log.info(
+                                    'EX image injection: %d tool image(s) riding as user-role '
+                                    'content list, iteration %s',
+                                    len(_iter_images), tool_call_iterations,
+                                )
                                 new_form_data['messages'] = [
                                     *new_form_data['messages'],
                                     {
