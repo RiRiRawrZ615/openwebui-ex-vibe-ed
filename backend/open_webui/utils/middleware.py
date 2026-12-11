@@ -7480,6 +7480,12 @@ async def streaming_chat_response_handler(response, ctx):
 
                 current_output = full_output()
                 title = await Chats.get_chat_title_by_id(metadata['chat_id']) if save_to_chat else ''
+                # ROLL THE ROUND INTO THE TURN TOTAL.
+                # current_usage is rebound per provider call, so the bare usage stayed None and the
+                # final save wrote no usage. Roughly 40 percent of finished rows carried usage=null.
+                if isinstance(current_usage, dict) and current_usage:
+                    usage = merge_usage(usage, current_usage)
+
                 data = {
                     'done': True,
                     'output': current_output,
