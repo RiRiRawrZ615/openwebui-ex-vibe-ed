@@ -1254,22 +1254,16 @@ async def chat_completion_tools_handler(
 
                     tool_name = f'{tool_id}/{tool_function_name}' if tool_id else f'{tool_function_name}'
 
-                    # Citation is enabled for this tool
-                    sources.append(
-                        {
-                            'source': {
-                                'name': (f'{tool_name}'),
-                            },
-                            'document': [str(tool_result)],
-                            'metadata': [
-                                {
-                                    'source': (f'{tool_name}'),
-                                    'parameters': tool_function_params,
-                                }
-                            ],
-                            'tool_result': True,
-                        }
-                    )
+                    # TOOL RESULTS ARE NOT CITATION SOURCES. Disabled 2026-12-10.
+                    #
+                    # This appended every tool result as a citation source, so the whole tool
+                    # output (a referenced chat read with view_chat, for example) was wrapped in a
+                    # <source id> block, run through the rag template, and PREPENDED into the user
+                    # message. That rewrote the newest message on every tool turn and killed cache,
+                    # and it buried the real request under a wall of pasted transcript. The tool
+                    # result already reaches the model as a tool message, which is where it
+                    # belongs. No citation wrapper is added here.
+                    pass
 
                     if tools[tool_function_name].get('metadata', {}).get('file_handler', False):
                         skip_files = True

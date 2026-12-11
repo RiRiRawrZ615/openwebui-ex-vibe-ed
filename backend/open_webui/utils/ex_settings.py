@@ -65,7 +65,7 @@ DEFAULTS = {
     # This is the only context policy. The separate summarise-and-drop compaction feature was
     # removed because it derived its own threshold and rewrote the transcript behind these
     # settings, which is the conflict that made the window figure unreliable.
-    "contextWindow": 262144,     # the engine ceiling; lower it only if the engine is lowered
+    "contextWindow": None,      # None = follow the engine handshake (amd 1048576, nvidia/home 524288)
     "replyReserve": 16384,       # tokens held back from the window for the reply
     "trimToolOutput": False,      # trim stale tool results before touching conversation text
     "keepToolTurns": 0,          # tool results kept intact, counted from the end

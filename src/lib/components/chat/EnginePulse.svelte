@@ -11,11 +11,14 @@ It renders at all times while the engine status setting is on: prefill with its 
 its read rate, thinking with its token budget, answering with the engine's own rate, tool calls with
 the tool name, and a dim idle state between turns.
 
-PLACEMENT. This sits INSIDE the composer's bottom bar, in the left cluster with the attachment and
-tool buttons, so it occupies a slot in a row the layout already builds. It used to be a block of its
-own stacked above the composer, which is why it floated a screen-gap away from every other chip: the
-composer's bottom bar is absolutely positioned over the message list, so a sibling above it is not
-part of that row at all.
+PLACEMENT. This sits ABOVE the composer box, on its own line (see the mount comment in
+MessageInput.svelte; it has been tried inside the box, below the box, and above it). Because the
+message list scrolls behind that area, a borderless chip there read as text floating over the
+conversation. RiRi, 2026-12-10: "its drawing over everything... right now its just an ugly box."
+So it now carries the same contained surface as the task card: rounded-2xl border
+border-gray-50 dark:border-gray-850 bg-white dark:bg-gray-900. Opaque, bordered, and obviously a
+status element instead of a stray label. Hiding it entirely is the Engine chips switch under
+Settings > Open WebUI Vibes.
 
 STALENESS. A stale log is reported as stale rather than as a live phase (the 585 incident rule, same
 as engineStatus.ts), but the age is in the tooltip and not on the chip. "engine log 37 s old" spent
@@ -203,10 +206,9 @@ keep pulsing, which is what made it look like work was still happening.
 </script>
 
 <!--
-  No wrapper div. This component is mounted inside the composer's bottom bar, which is a flex row
-  that already handles spacing, so a block-level container here is what produced the gap: the chip
-  was pushed onto a line of its own and the composer row positioned itself above it. As a plain
-  inline element it inherits the row's alignment and sits with the attachment and tool buttons.
+  The wrapper keeps the chip right-aligned. The span itself now carries the task-card surface
+  (border + opaque background + rounded corners) so it reads as a contained status element rather
+  than text drawn over the message list behind the composer.
 -->
 {#if enabled && view}
 	<!-- Right-aligned and allowed to wrap the value, so a narrow phone shortens the TEXT rather
@@ -215,7 +217,7 @@ keep pulsing, which is what made it look like work was still happening.
 	     "engine i..." with the value cut off and no way to read it. -->
 	<div class="flex justify-end">
 	<span
-		class="ex-pulse inline-flex min-h-[1.5rem] max-w-full flex-wrap items-center justify-end gap-1.5 px-1 py-0.5 font-mono text-[0.6875rem] leading-none text-gray-500 dark:text-gray-400"
+		class="ex-pulse inline-flex min-h-[1.5rem] max-w-full flex-wrap items-center justify-end gap-1.5 rounded-2xl border border-gray-50 dark:border-gray-850 bg-white dark:bg-gray-900 px-2 py-1 font-mono text-[0.6875rem] leading-none text-gray-500 dark:text-gray-400"
 		aria-label="engine phase"
 		aria-live="polite"
 		title={view.title}

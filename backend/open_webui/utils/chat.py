@@ -234,6 +234,11 @@ async def generate_chat_completion(
             }
             with open('/tmp/ex_payloads.jsonl', 'a') as _fh:
                 _fh.write(_json.dumps(_rec) + '\n')
+                # FULL payload: the summary cannot answer whether a citation template or a
+                # <source> block is in the outgoing request.
+                _rec['full_messages'] = _msgs
+                with open('/tmp/ex_payloads_full.jsonl', 'a') as _fh2:
+                    _fh2.write(_json.dumps(_rec) + '\n')
         except Exception:
             pass
     log.debug('generate_chat_completion: %s', form_data)
