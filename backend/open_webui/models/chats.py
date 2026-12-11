@@ -1565,7 +1565,19 @@ class ChatTable:
                 chat = chat_item.chat or {}
                 self._repair_chat_current_id(chat)
 
-                history = chat.get('history', {})
+                # Post-rc12 the blob no longer carries history (differential save: rows are
+                # the truth). Reading chat.history here yielded an empty map, so a delete
+                # matched nothing, deleted no rows, and the early return below rewrote
+                # current_message_id from that empty history, clobbering the pointer: the
+                # 'history messed up after deleting a message' report. Load from rows (with
+                # the legacy self-heal) so the mutation and the row deletes operate on the
+                # real graph. 2026-12-11.
+                history = chat.get('history') or {}
+                if not history.get('messages'):
+                    history = {
+                        'messages': await ChatMessages.get_messages_map_by_chat_id(id) or {},
+                        'currentId': chat_item.current_message_id,
+                    }
                 parent_id = ((history.get('messages') or {}).get(message_id) or {}).get('parentId')
                 deleted_ids = self.delete_message_from_history(history, message_id)
                 await ChatMessages.delete_message_ids_by_chat_id(id, deleted_ids, db=session)
