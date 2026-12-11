@@ -918,6 +918,14 @@ async def process_tool_result(
         # iteration at the send site. 2026-12-11.
         if isinstance(metadata, dict):
             metadata.setdefault('ex_tool_images', []).append(tool_result)
+        # request.state is the topology-agnostic stash: every handler that can run a
+        # tool has request, and chat_completion_tools_handler has no metadata at all.
+        try:
+            request.state.ex_tool_images = list(
+                getattr(request.state, 'ex_tool_images', None) or []
+            ) + [tool_result]
+        except Exception:
+            pass
         tool_result = f'{tool_function_name}: Image file read successfully.'
 
     if isinstance(tool_result, list):
@@ -1079,6 +1087,11 @@ async def terminal_event_handler(
 async def chat_completion_tools_handler(
     request: Request, body: dict, extra_params: dict, user: UserModel, models, tools
 ) -> tuple[dict, dict]:
+    # Per-request image stash reset: this handler runs once per tool round.
+    try:
+        request.state.ex_tool_images = []
+    except Exception:
+        pass
     async def get_content_from_response(response) -> Optional[str]:
         content = None
         if hasattr(response, 'body_iterator'):
@@ -1148,6 +1161,26 @@ async def chat_completion_tools_handler(
 
     tools_function_calling_prompt = tools_function_calling_generation_template(template, tools_specs)
     payload = get_tools_function_calling_payload(body['messages'], task_model_id, tools_function_calling_prompt)
+
+    # Tool-returned images ride as a user-role content list on THIS send path too.
+    # This handler has no metadata, so the stash lives on request.state. The main
+    # model has no vision tensors: pixels reach it only through the mmproj
+    # projector path, so delivering the image_url parts is the whole game. 2026-12-11.
+    _st = list(dict.fromkeys(getattr(request.state, 'ex_tool_images', None) or []))
+    if _st:
+        payload['messages'] = list(payload.get('messages') or []) + [
+            {
+                'role': 'user',
+                'content': [
+                    {
+                        'type': 'text',
+                        'text': '[Image(s) returned by a tool in this turn. Read them with vision and answer from them.]',
+                    },
+                    *[{'type': 'image_url', 'image_url': {'url': u}} for u in _st],
+                ],
+            }
+        ]
+        log.info('EX image injection (tools handler): %d tool image(s)', len(_st))
 
     try:
         response = await generate_chat_completion(request, form_data=payload, user=user)
@@ -7153,6 +7186,7 @@ async def streaming_chat_response_handler(response, ctx):
                                 dict.fromkeys(
                                     (metadata.get('ex_iter_images') or [])
                                     + (metadata.get('ex_tool_images') or [])
+                                    + (getattr(request.state, 'ex_tool_images', None) or [])
                                 )
                             )
                             if _iter_images:
