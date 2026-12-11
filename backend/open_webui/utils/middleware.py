@@ -912,6 +912,12 @@ async def process_tool_result(
         and base64_image_uri_is_decodable(tool_result)
     ):
         tool_result_files.append({'type': 'image', 'url': tool_result})
+        # Uniform stash for EVERY caller of process_tool_result: the chat_completion_tools
+        # path, the other result path, and the streaming loop all land here, so image
+        # delivery no longer depends on which handler executed the tool. Cleared per
+        # iteration at the send site. 2026-12-11.
+        if isinstance(metadata, dict):
+            metadata.setdefault('ex_tool_images', []).append(tool_result)
         tool_result = f'{tool_function_name}: Image file read successfully.'
 
     if isinstance(tool_result, list):
@@ -7049,6 +7055,7 @@ async def streaming_chat_response_handler(response, ctx):
                             # Per-iteration collector for tool-returned images (input_image site
                             # fills it, pre-send injection below consumes it). 2026-12-11.
                             metadata['ex_iter_images'] = []
+                            metadata['ex_tool_images'] = []
                             ex_send_ts = time.time()
 
                             # EX agentic flush. When this is on, the list that goes out is rebuilt from
@@ -7142,7 +7149,12 @@ async def streaming_chat_response_handler(response, ctx):
                             # a message is read by the vision projector). Output-item input_image
                             # parts never reach the engine, so this is the delivery channel. The
                             # gate measured before injection; images are few and the window is huge.
-                            _iter_images = metadata.get('ex_iter_images') or []
+                            _iter_images = list(
+                                dict.fromkeys(
+                                    (metadata.get('ex_iter_images') or [])
+                                    + (metadata.get('ex_tool_images') or [])
+                                )
+                            )
                             if _iter_images:
                                 # Wire-level evidence for the image delivery chain: if this line
                                 # never appears while a tool returned an image, the collector or
