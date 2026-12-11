@@ -1172,6 +1172,7 @@ async def chat_completion_tools_handler(
     # Native stays primary; the shim only fires on images native did not carry.
     _st = list(dict.fromkeys(getattr(request.state, 'ex_tool_images', None) or []))
     _missing = _ex_shim_missing_images(payload.get('messages') or [], _st)
+    log.info('EX image check: stash=%d missing=%d', len(_st), len(_missing))
     if _missing:
         payload['messages'] = list(payload.get('messages') or []) + [
             {
@@ -7185,6 +7186,7 @@ async def streaming_chat_response_handler(response, ctx):
                             # a user-role content list; native stays primary. 2026-12-11.
                             _st = list(dict.fromkeys(getattr(request.state, 'ex_tool_images', None) or []))
                             _missing = _ex_shim_missing_images(new_form_data['messages'] or [], _st)
+                            log.info('EX image check: stash=%d missing=%d', len(_st), len(_missing))
                             if _missing:
                                 new_form_data['messages'] = [
                                     *new_form_data['messages'],
