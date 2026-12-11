@@ -1,30 +1,11 @@
-<!-- EnginePulse: the always-on phase chip.
+<!-- EnginePulse: the engine phase chip. Rebuilt 2026-12-11 on RiRi request.
 
-Reads the strata log through /ex/engine on its own timer and cares about nothing else. No message
-state, no content gate, no done flag. That is the whole point: the per-message stats row answers
-"how did this reply arrive", and it can only speak once there is a reply to describe, so it is
-silent during prefill and thinking, which are exactly the phases where watching matters most.
-This chip answers "what is the engine doing right now", and that question has an answer even
-when the screen has no new text yet, or no chat open at all.
+One element, no wrapper div, and every layout rule in the scoped style block below so no rule
+depends on a generated utility class existing. The old markup was a span carrying a long Tailwind
+class list, and an arbitrary max-width in that list emitted no CSS at all, so the cap never
+applied and the chip stretched to its container and painted a full-width bar.
 
-It renders at all times while the engine status setting is on: prefill with its reading progress and
-its read rate, thinking with its token budget, answering with the engine's own rate, tool calls with
-the tool name, and a dim idle state between turns.
-
-PLACEMENT. This sits INSIDE the composer's bottom bar, in the left cluster with the attachment and
-tool buttons, so it occupies a slot in a row the layout already builds. It used to be a block of its
-own stacked above the composer, which is why it floated a screen-gap away from every other chip: the
-composer's bottom bar is absolutely positioned over the message list, so a sibling above it is not
-part of that row at all.
-
-STALENESS. A stale log is reported as stale rather than as a live phase (the 585 incident rule, same
-as engineStatus.ts), but the age is in the tooltip and not on the chip. "engine log 37 s old" spent
-chip width on a figure that only matters when the file is genuinely dead, and the dim grey idle dot
-says the same thing at a glance.
-
-THE DONE STATE. After a turn the chip shows the last turn's engine figures at a reduced weight,
-because "the engine is finished, and here is how that went" is a real state. What it does not do is
-keep pulsing, which is what made it look like work was still happening.
+Data logic unchanged: poll /ex/engine every 2s, derive one view state, render it.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
@@ -185,43 +166,93 @@ keep pulsing, which is what made it look like work was still happening.
 		idle: 'bg-gray-400 dark:bg-gray-500'
 	};
 </script>
-
-<!--
-  No wrapper div. This component is mounted inside the composer's bottom bar, which is a flex row
-  that already handles spacing, so a block-level container here is what produced the gap: the chip
-  was pushed onto a line of its own and the composer row positioned itself above it. As a plain
-  inline element it inherits the row's alignment and sits with the attachment and tool buttons.
--->
 {#if enabled && view}
-	<!-- Right-aligned and allowed to wrap the value, so a narrow phone shortens the TEXT rather
-	     than clipping the whole chip. The previous version sat in the composer's attachment row
-	     with max-w-[22rem], so the row gave it less width than it asked for and it rendered as
-	     "engine i..." with the value cut off and no way to read it. -->
-	<span
-		class="ex-pulse inline-flex max-w-80 shrink-0 min-h-[1.5rem] flex-nowrap items-center gap-1.5 overflow-hidden rounded-2xl border border-gray-50 dark:border-gray-850 bg-white dark:bg-gray-900 px-2 py-1 font-mono text-[0.6875rem] leading-none text-gray-500 dark:text-gray-400"
-		aria-label="engine phase"
-		aria-live="polite"
-		title={view.title}
-	>
-		<span
-			class="h-1.5 w-1.5 shrink-0 rounded-full {toneClasses[view.tone] ??
-				toneClasses.idle} {view.active ? 'animate-pulse' : 'opacity-50'}"
-		></span>
-		<span class="shrink-0 text-gray-400 dark:text-gray-500">{view.label}</span>
-		{#if view.value}
-			<span class="truncate text-gray-600 dark:text-gray-300">{view.value}</span>
-		{/if}
-		{#if view.bar !== null}
-			<span
-				class="h-1 w-10 shrink-0 overflow-hidden rounded-full bg-gray-200/70 dark:bg-white/10"
-				title={`${view.bar}%`}
-			>
-				<span
-					class="block h-full rounded-full {toneClasses[view.tone] ?? toneClasses.idle}"
-					style="width: {view.bar}%"
-				></span>
-			</span>
-		{/if}
-	</span>
-	
+  <span class='ex-pulse' class:is-active={view.active} aria-label='engine phase' aria-live='polite' title={view.title}>
+    <i class='dot {toneClasses[view.tone] ?? toneClasses.idle}'></i>
+    <span class='label'>{view.label}</span>
+    {#if view.value}
+      <span class='value'>{view.value}</span>
+    {/if}
+    {#if view.bar !== null}
+      <span class='bar' title={String(view.bar)}><i class={toneClasses[view.tone] ?? toneClasses.idle} style='width: {view.bar}%'></i></span>
+    {/if}
+  </span>
 {/if}
+
+<style>
+  /* Self contained. No utility classes, so nothing here can be silently dropped. */
+  .ex-pulse {
+    display: inline-flex;
+    width: fit-content;
+    max-width: 20rem;
+    min-height: 1.5rem;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 0.375rem;
+    overflow: hidden;
+    white-space: nowrap;
+    border-radius: 1rem;
+    border: 1px solid var(--color-gray-50, #f9fafb);
+    background-color: var(--color-white, #ffffff);
+    padding: 0.25rem 0.5rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.6875rem;
+    line-height: 1;
+    color: var(--color-gray-500, #6b7280);
+  }
+  :global(html.dark) .ex-pulse {
+    border-color: var(--color-gray-850, #262626);
+    background-color: var(--color-gray-900, #171717);
+    color: var(--color-gray-400, #9ca3af);
+  }
+  .ex-pulse .dot {
+    display: inline-block;
+    height: 0.375rem;
+    width: 0.375rem;
+    flex: 0 0 auto;
+    border-radius: 9999px;
+    opacity: 0.5;
+  }
+  .ex-pulse.is-active .dot {
+    opacity: 1;
+    animation: ex-pulse-breathe 1.6s ease-in-out infinite;
+  }
+  .ex-pulse .label {
+    flex: 0 0 auto;
+    color: var(--color-gray-400, #9ca3af);
+  }
+  :global(html.dark) .ex-pulse .label {
+    color: var(--color-gray-500, #6b7280);
+  }
+  .ex-pulse .value {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--color-gray-600, #4b5563);
+  }
+  :global(html.dark) .ex-pulse .value {
+    color: var(--color-gray-300, #d4d4d4);
+  }
+  .ex-pulse .bar {
+    display: block;
+    height: 0.25rem;
+    width: 2.5rem;
+    flex: 0 0 auto;
+    overflow: hidden;
+    border-radius: 9999px;
+    background-color: rgba(0, 0, 0, 0.08);
+  }
+  :global(html.dark) .ex-pulse .bar {
+    background-color: rgba(255, 255, 255, 0.1);
+  }
+  .ex-pulse .bar > i {
+    display: block;
+    height: 100%;
+    border-radius: 9999px;
+  }
+  @keyframes ex-pulse-breathe {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+  }
+</style>
