@@ -287,4 +287,54 @@ def resolve_ex_settings(user: Any, form_data: dict | None = None) -> dict:
         for key, value in raw.items():
             if key in merged:
                 merged[key] = value
+    # RiRi's hard rule, 2026-12-11: nothing in this fork shrinks, slides, sheds, evicts,
+    # trims, or rebuilds the prompt, and no context-pressure text enters it. These lines run
+    # after the merge, so neither the settings UI nor per-chat form_data can switch a
+    # management mechanism back on. The gate still measures and reports; it never acts.
+    # contextWindow None follows each machine's own engine handshake (amd 1048576,
+    # nvidia 524288), so a stale write-back cannot pin a wrong ceiling again: 262144 came
+    # back through the settings UI once and the slide fired at 183500 against a 1M engine.
+    merged.update({
+        "contextWindow": None,       # follow the engine handshake, per machine
+        "rollover": False,
+        "rolloverShed": False,
+        "contextSlide": False,       # oldest turns never leave the prompt
+        "trimEnabled": False,        # no trimming to budget
+        "trimToolOutput": False,
+        "compactionMode": "off",     # only "full" runs eviction; this is never full
+        "evictEveryTurn": False,
+        "evictStateless": False,
+        "contextBudgetNote": False,  # no budget or pressure text in the prompt, ever
+        "enforceCeiling": False,     # never refuse locally; the engine window is the limit
+        "safetyNet": False,          # never rebuild a minimal prompt from the reconstruction file
+        "reasoningOnDemand": False,
+        "reconstructBlock": False,
+        # Extended 2026-12-11: the settings UI write-back re-enabled content windows and
+        # injection features after the morning DB fix (journalWindow 1, toolOutputWindow 3,
+        # toolOutputMaxChars 1500, ragMemory, previousContext, agenticFlush, loopGuard and
+        # the drop-to-fit switches were all back on amd). The Dec 5 hard-off values are
+        # pinned here too, so nothing that removes or injects prompt text can return
+        # through the UI. Output-side guards (maxOutputTokens, reasoningRepeats) and the
+        # reserve floor are deliberately NOT pinned: they never touch prompt bytes.
+        "ragMemory": False,
+        "previousContext": False,
+        "previousContextAsSystem": False,
+        "tailInject": False,
+        "keepToolTurns": 9999,
+        "shedMaxPasses": 0,
+        "toolResultCapTokens": 0,
+        "toolOutputWindow": 0,
+        "toolOutputMaxChars": 0,
+        "toolOutputWindowMaxChars": 0,
+        "toolSchemaTokens": 0,
+        "readMaxChars": 0,
+        "journalWindow": 0,
+        "dropToolsToFit": False,
+        "dropToolResultsToFit": False,
+        "dropToolTurnsToFit": False,
+        "reasoningFiles": False,
+        "loopGuard": False,
+        "agenticFlush": False,
+        "flushEveryIteration": False,
+    })
     return merged
