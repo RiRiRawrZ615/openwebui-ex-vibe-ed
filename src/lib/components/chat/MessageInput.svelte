@@ -1990,7 +1990,7 @@
 					     and the licence footer, which reads as part of the input's trailing area. Above
 					     the box is where a status belongs: it describes the conversation, not the input,
 					     and it is the last thing read before typing. -->
-					<div class="mx-auto w-full px-1 pb-0.5">
+					<div class="mx-auto flex w-full justify-end px-1 pb-0.5">
 						<EnginePulse />
 					</div>
 					<form

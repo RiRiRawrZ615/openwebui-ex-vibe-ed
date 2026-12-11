@@ -197,15 +197,8 @@ keep pulsing, which is what made it look like work was still happening.
 	     than clipping the whole chip. The previous version sat in the composer's attachment row
 	     with max-w-[22rem], so the row gave it less width than it asked for and it rendered as
 	     "engine i..." with the value cut off and no way to read it. -->
-	<!-- SHRINK-WRAPPED, NOT A FULL-WIDTH BLOCK.
-	     This was a block-level flex container, so inside its wrapper it occupied the whole row.
-	     On a phone that drew a surface edge-to-edge under the chip: a long opaque bar with the
-	     chip left-aligned inside it. A full-width status strip is not what a status chip is, so
-	     the container is inline and hugged to its content, and justify-end on the parent wrapper
-	     is what pushes it to the right. -->
-	<div class="flex w-full justify-end">
 	<span
-		class="ex-pulse inline-flex min-h-[1.5rem] max-w-full flex-wrap items-center justify-end gap-1.5 rounded-2xl border border-gray-50 dark:border-gray-850 bg-white dark:bg-gray-900 px-2 py-1 font-mono text-[0.6875rem] leading-none text-gray-500 dark:text-gray-400"
+		class="ex-pulse inline-flex w-fit max-w-[min(100%,22rem)] min-h-[1.5rem] flex-nowrap items-center gap-1.5 rounded-2xl border border-gray-50 dark:border-gray-850 bg-white dark:bg-gray-900 px-2 py-1 font-mono text-[0.6875rem] leading-none text-gray-500 dark:text-gray-400"
 		aria-label="engine phase"
 		aria-live="polite"
 		title={view.title}
@@ -230,5 +223,5 @@ keep pulsing, which is what made it look like work was still happening.
 			</span>
 		{/if}
 	</span>
-	</div>
+	
 {/if}
