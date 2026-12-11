@@ -6806,11 +6806,14 @@ async def streaming_chat_response_handler(response, ctx):
                                     stored_url = file_item.get('url') or ''
                                     if engine_url.startswith('data:image/'):
                                         output_parts.append({'type': 'input_image', 'image_url': engine_url})
+                                        metadata.setdefault('ex_iter_images', []).append(engine_url)
                                         if stored_url:
                                             display_files.append(file_item)
                                     elif stored_url:
                                         display_files.append(file_item)
                                         output_parts.append({'type': 'input_image', 'image_url': stored_url})
+                                        if stored_url.startswith('data:image/'):
+                                            metadata.setdefault('ex_iter_images', []).append(stored_url)
                                 else:
                                     display_files.append(file_item)
 
@@ -7043,6 +7046,9 @@ async def streaming_chat_response_handler(response, ctx):
                             # mid turn. Re-measure here, on the list as it will actually go out, and do
                             # not send a request the gate cannot fit.
                             iteration_messages = new_form_data.get('messages') or []
+                            # Per-iteration collector for tool-returned images (input_image site
+                            # fills it, pre-send injection below consumes it). 2026-12-11.
+                            metadata['ex_iter_images'] = []
                             ex_send_ts = time.time()
 
                             # EX agentic flush. When this is on, the list that goes out is rebuilt from
@@ -7131,6 +7137,29 @@ async def streaming_chat_response_handler(response, ctx):
                                 await emit_message_error(error_content)
                                 break
                             new_form_data['messages'] = shaped_iter
+                            # Tool-returned images ride as a user-role content list: the shape the
+                            # engine's vision path provably consumes (2026-12-11 probe: image_url in
+                            # a message is read by the vision projector). Output-item input_image
+                            # parts never reach the engine, so this is the delivery channel. The
+                            # gate measured before injection; images are few and the window is huge.
+                            _iter_images = metadata.get('ex_iter_images') or []
+                            if _iter_images:
+                                new_form_data['messages'] = [
+                                    *new_form_data['messages'],
+                                    {
+                                        'role': 'user',
+                                        'content': [
+                                            {
+                                                'type': 'text',
+                                                'text': '[Image(s) returned by a tool in this turn. Read them with vision and answer from them.]',
+                                            },
+                                            *[
+                                                {'type': 'image_url', 'image_url': {'url': u}}
+                                                for u in _iter_images
+                                            ],
+                                        ],
+                                    },
+                                ]
                             # The tool definitions are counted by the engine. If the fit had to drop
                             # them to make room, the send has to match what was measured; otherwise the
                             # gate reports a number the engine will not agree with, which is exactly the
