@@ -1296,20 +1296,32 @@ class ChatTable:
         if not chats:
             return []
         messages = await ChatMessages.get_messages_maps_by_chat_ids([chat.id for chat in chats], db=db)
-        return [
-            ChatModel.model_validate(chat).model_copy(
-                update={
-                    'chat': {
-                        **(chat.chat or {}),
-                        'history': {
-                            'messages': messages.get(chat.id, {}),
-                            'currentId': chat.current_message_id,
-                        },
+        results = []
+        for chat in chats:
+            chat_messages = messages.get(chat.id, {}) or {}
+            cur_id = chat.current_message_id
+            if cur_id and cur_id not in chat_messages:
+                # Pointer dangles outside the row set (deleted or blob-era message):
+                # the rows-only map cannot resolve the current thread and the UI
+                # hangs on a loading spinner forever. Self-heal from the legacy
+                # blob for this chat before serving. 2026-12-11.
+                healed = await self.get_messages_map_by_chat_id(chat.id)
+                if healed:
+                    chat_messages = healed
+            results.append(
+                ChatModel.model_validate(chat).model_copy(
+                    update={
+                        'chat': {
+                            **(chat.chat or {}),
+                            'history': {
+                                'messages': chat_messages,
+                                'currentId': cur_id,
+                            },
+                        }
                     }
-                }
+                )
             )
-            for chat in chats
-        ]
+        return results
 
     async def get_messages_map_by_chat_id(self, id: str) -> dict | None:
         """Message map for walking history (see ``get_message_list``).

@@ -782,6 +782,20 @@ async def store_tool_result_image(request, image_url, metadata, user):
         return image_url
 
 
+def _ex_shim_missing_images(messages: list, urls: list) -> list:
+    """Stashed image URIs the outgoing messages do NOT already carry as image_url
+    parts, i.e. the ones the stock converter path missed. The shim injection uses
+    this so native and shim never double-deliver the same image. 2026-12-11."""
+    present = set()
+    for message in messages or []:
+        content = message.get('content')
+        if isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict) and part.get('type') == 'image_url':
+                    present.add((part.get('image_url') or {}).get('url'))
+    return [u for u in urls if u not in present]
+
+
 async def process_tool_result(
     request,
     tool_function_name,
@@ -913,7 +927,15 @@ async def process_tool_result(
     ):
         tool_result_files.append({'type': 'image', 'url': tool_result})
         # Image pixels travel as input_image parts on the output item (result builders
-        # below); the success line is the text channel only. 2026-12-11.
+        # below); the success line is the text channel only. The request.state stash
+        # feeds the conditional shim at the send sites: if the stock converter path
+        # misses an image, the shim rides it so vision never silently regresses.
+        try:
+            request.state.ex_tool_images = list(
+                getattr(request.state, 'ex_tool_images', None) or []
+            ) + [tool_result]
+        except Exception:
+            pass
         tool_result = f'{tool_function_name}: Image file read successfully.'
 
     if isinstance(tool_result, list):
@@ -1145,6 +1167,25 @@ async def chat_completion_tools_handler(
     tools_function_calling_prompt = tools_function_calling_generation_template(template, tools_specs)
     payload = get_tools_function_calling_payload(body['messages'], task_model_id, tools_function_calling_prompt)
 
+    # Conditional shim: if the stock converter path missed a stashed image, ride it
+    # as a user-role content list so vision never silently regresses to text-only.
+    # Native stays primary; the shim only fires on images native did not carry.
+    _st = list(dict.fromkeys(getattr(request.state, 'ex_tool_images', None) or []))
+    _missing = _ex_shim_missing_images(payload.get('messages') or [], _st)
+    if _missing:
+        payload['messages'] = list(payload.get('messages') or []) + [
+            {
+                'role': 'user',
+                'content': [
+                    {
+                        'type': 'text',
+                        'text': '[Image(s) returned by a tool in this turn. Read them with vision and answer from them.]',
+                    },
+                    *[{ 'type': 'image_url', 'image_url': {'url': u}} for u in _missing],
+                ],
+            }
+        ]
+        log.info('EX image shim: %d tool image(s) not carried natively; rode as user-role parts', len(_missing))
 
     try:
         response = await generate_chat_completion(request, form_data=payload, user=user)
@@ -7140,6 +7181,31 @@ async def streaming_chat_response_handler(response, ctx):
                                 await emit_message_error(error_content)
                                 break
                             new_form_data['messages'] = shaped_iter
+                            # Conditional shim: images the stock converter path missed ride as
+                            # a user-role content list; native stays primary. 2026-12-11.
+                            _st = list(dict.fromkeys(getattr(request.state, 'ex_tool_images', None) or []))
+                            _missing = _ex_shim_missing_images(new_form_data['messages'] or [], _st)
+                            if _missing:
+                                new_form_data['messages'] = [
+                                    *new_form_data['messages'],
+                                    {
+                                        'role': 'user',
+                                        'content': [
+                                            {
+                                                'type': 'text',
+                                                'text': '[Image(s) returned by a tool in this turn. Read them with vision and answer from them.]',
+                                            },
+                                            *[
+                                                {'type': 'image_url', 'image_url': {'url': u}}
+                                                for u in _missing
+                                            ],
+                                        ],
+                                    },
+                                ]
+                                log.info(
+                                    'EX image shim: %d tool image(s) not carried natively; rode as user-role parts',
+                                    len(_missing),
+                                )
                             # Tool images travel as input_image parts on the output item; the stock
                             # converter (utils/misc.py flush_tool_images) attaches them as image_url
                             # parts on the tool message, which is the shape strata reads. 2026-12-11.
