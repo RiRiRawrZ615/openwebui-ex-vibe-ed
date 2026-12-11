@@ -1798,6 +1798,26 @@ async def chat_completion_files_handler(
     __event_emitter__ = extra_params['__event_emitter__']
     sources = []
 
+    # ATTACHED FILES AND REFERENCED CHATS NO LONGER PRODUCE SOURCES.
+    #
+    # This handler turned every attached file and referenced chat into a <source> block that was
+    # then wrapped in the rag.template citation rulebook and PREPENDED INTO THE USER'S OWN MESSAGE.
+    # Three harms, and RiRi named all three:
+    #
+    #   1. It put a 1475-char citation-instruction block in her mouth on any turn with an
+    #      attachment, so Qwen read citation policy when nobody asked for citations.
+    #   2. It rewrote the newest user message, so the next turn's request diverged at an already
+    #      cached offset and NOTHING cached. Measured: 0.0 percent reuse on every turn with a
+    #      source attached, against 98.9 percent for files alone.
+    #   3. The attached chat was re-read live and pasted in whole, so a referenced chat that was
+    #      itself being written to produced different bytes between two reads in the same turn.
+    #
+    # An attached file is ALREADY available: the model reads it with read_file/view_file, its own
+    # action, on a tool message. A referenced chat is already available via view_chat. Nothing
+    # needs to be pushed into the prompt for either. Returning no sources removes the whole
+    # citation pipeline from the request path permanently.
+    return body, {}
+
     files = [item for item in (body.get('metadata', {}).get('files', None) or []) if item.get('type') != 'filesystem']
     if files:
         # Check if all files are in full context mode

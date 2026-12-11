@@ -265,49 +265,17 @@ def replace_messages_variable(
 # Let the context given here not distort the question,
 # but illuminate it, so that the answer serves the one who asked.
 async def rag_template(template: str, context: str, query: str):
-    # NEUTRALISED: the harness no longer injects retrieval into a conversation.
-    #
-    # Both callers that put this output into a chat are disabled, because prepending a context
-    # block into the newest user message changed an EARLIER message's bytes between turns and
-    # dropped prompt reuse to 0.0% for the whole session. This function is kept as a pass-through
-    # so any remaining non-chat caller still works, and it no longer substitutes DEFAULT_RAG_TEMPLATE
-    # (a 1475-char citation rulebook) when the configured template is empty.
-    if template.strip() == '':
-        template = '[context]'
+    """HARD-NEUTRALISED. This can no longer emit a citation instruction block.
 
-    template = await prompt_template(template)
+    It used to wrap the context in DEFAULT_RAG_TEMPLATE, a 1475-character citation rulebook
+    ("incorporating inline citations in the format [id]", with a worked example), which was then
+    prepended into the user's own message on any turn with an attached file or referenced chat.
+    RiRi's instruction on 2026-12-10: the citation message itself is to be gone, and it is.
 
-    if '[context]' not in template and '{{CONTEXT}}' not in template:
-        log.debug("WARNING: The RAG template does not contain the '[context]' or '{{CONTEXT}}' placeholder.")
-
-    if '<context>' in context and '</context>' in context:
-        log.debug(
-            'WARNING: Potential prompt injection attack: the RAG '
-            "context contains '<context>' and '</context>'. This might be "
-            'nothing, or the user might be trying to hack something.'
-        )
-
-    query_placeholders = []
-    if '[query]' in context:
-        query_placeholder = '{{QUERY' + str(uuid.uuid4()) + '}}'
-        template = template.replace('[query]', query_placeholder)
-        query_placeholders.append((query_placeholder, '[query]'))
-
-    if '{{QUERY}}' in context:
-        query_placeholder = '{{QUERY' + str(uuid.uuid4()) + '}}'
-        template = template.replace('{{QUERY}}', query_placeholder)
-        query_placeholders.append((query_placeholder, '{{QUERY}}'))
-
-    template = template.replace('[context]', context)
-    template = template.replace('{{CONTEXT}}', context)
-
-    template = template.replace('[query]', query)
-    template = template.replace('{{QUERY}}', query)
-
-    for query_placeholder, original_placeholder in query_placeholders:
-        template = template.replace(query_placeholder, original_placeholder)
-
-    return template
+    The body is returned bare. No template, no citation policy, no example. If some future caller
+    reaches this, it gets the context and nothing else.
+    """
+    return context or ''
 
 
 async def title_generation_template(template: str, messages: list[dict], user: Optional[Any] = None) -> str:
