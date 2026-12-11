@@ -1226,6 +1226,13 @@ async def chat_completion_tools_handler(
                     if tool_result_files:
                         for file_item in tool_result_files:
                             if file_item.get('type') == 'image':
+                                # Keep the original data URI for the engine payload: the stored
+                                # file URL written below is relative and auth-scoped, so the
+                                # engine cannot fetch it. 2026-12-11: without this preservation
+                                # the data: check further down never fired and tool images
+                                # reached the model as nothing but the success line.
+                                if isinstance(file_item.get('url'), str) and file_item['url'].startswith('data:image/'):
+                                    file_item.setdefault('engine_url', file_item['url'])
                                 file_item['url'] = await store_tool_result_image(
                                     request, file_item.get('url'), metadata, user
                                 )
@@ -6789,14 +6796,23 @@ async def streaming_chat_response_handler(response, ctx):
                             # Data-URI images: LLM only. File-URL images: LLM and frontend. Other files: frontend.
                             display_files = []
                             for file_item in result.get('files', []):
-                                if file_item.get('type') == 'image' and file_item.get('url', '').startswith('data:'):
-                                    # LLM-only: add as input_image part, not frontend display output.
-                                    image_url = await store_tool_result_image(request, file_item['url'], metadata, user)
-                                    output_parts.append({'type': 'input_image', 'image_url': image_url})
+                                if file_item.get('type') == 'image':
+                                    # Engine gets the data URI (engine_url); the frontend gets
+                                    # the stored file. The old check tested url.startswith('data:')
+                                    # AFTER the url had been rewritten to the stored file path,
+                                    # so the image branch was dead and tool images reached the
+                                    # model as nothing but the success line (2026-12-11).
+                                    engine_url = file_item.get('engine_url') or ''
+                                    stored_url = file_item.get('url') or ''
+                                    if engine_url.startswith('data:image/'):
+                                        output_parts.append({'type': 'input_image', 'image_url': engine_url})
+                                        if stored_url:
+                                            display_files.append(file_item)
+                                    elif stored_url:
+                                        display_files.append(file_item)
+                                        output_parts.append({'type': 'input_image', 'image_url': stored_url})
                                 else:
                                     display_files.append(file_item)
-                                    if file_item.get('type') == 'image' and file_item.get('url'):
-                                        output_parts.append({'type': 'input_image', 'image_url': file_item['url']})
 
                             output.append(
                                 {
