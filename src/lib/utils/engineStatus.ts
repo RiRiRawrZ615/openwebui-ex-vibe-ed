@@ -47,37 +47,71 @@ export function engineChips(value: EngineStatusResponse | null, settings: Record
 
 	if (!value || !status) return chips;
 
-	// A stale log is not evidence of what the engine is doing now. Rendering its figures as engine,
-	// ctx, or eta chips made a file that stopped updating 20 hours ago look like a live measurement:
-	// the 585 incident, where a dead log's "prompt 46 + 539 generated" summary was shown as the
-	// window fill all evening. The 'log' chip below already reports the staleness, so the measured
-	// chips are suppressed entirely when the log is not live, and only that honest chip renders.
+	// STALE MEANS "NOT CURRENT", NOT "SHOW NOTHING".
+	//
+	// This used to suppress every chip the moment the log went quiet for 30 seconds, which is what
+	// happens the instant a turn finishes. The result was that a finished message had NO stats at
+	// all: no engine rate, no ctx, no eta, nothing but a bare log-age chip that the component then
+	// rebranded to "engine idle". RiRi's report was "absolutely none of the generation or engine
+	// stats work" while tail-eng showed the engine working fine, and that is exactly this path.
+	//
+	// The 585 incident that motivated the gate was real, but the lesson was narrower than the fix:
+	// a dead log must not be presented as a LIVE measurement. It does not follow that a finished
+	// turn's own figures should be thrown away. So staleness now changes the LABEL, not the
+	// presence, of the chips:
+	//
+	//   live   -> the engine's current rate and current window fill
+	//   stale  -> the LAST TURN's rate and elapsed, labelled as the last turn, plus the window
+	//             fill (which is carried state and does not go out of date the way a rate does)
+	//
+	// A rate is time-sensitive and is marked stale; the window fill is a measurement of the prompt
+	// that was sent and does not decay. eta is dropped when stale, because it is a forward-looking
+	// estimate and a stale one would be a prediction about a turn that already ended.
 	const stale = value.live === false;
+	const lastDone = value.last_done;
+	// When stale, fall back to the last completed turn's figures rather than reporting nothing.
+	const statusSource = stale ? (lastDone ?? status) : status;
+	const ageSuffix = stale && typeof value.age_seconds === 'number' ? ` from ${value.age_seconds} s ago` : '';
 
 	// The rate was ungated, so the row always carried both the engine rate and the front-end arrival
 	// rate even when the setting said one of them. Same rule as exStats.ts: this side shows only when
 	// the source is engine or both.
 	const rateSource = settings?.statsTokenSource ?? 'both';
-	const rateAllowed = !stale && (rateSource === 'engine' || rateSource === 'both');
+	const rateAllowed = rateSource === 'engine' || rateSource === 'both';
 
 	// A prefill line has no "tok/s" field. It counts prompt tokens read and seconds so far, so before
 	// this the one phase where watching the rate matters most was the one phase with no rate on the
 	// row: the chip fell through to "no speed" and read as though the engine were stalled while it
 	// was busy reading a million-token prompt. The rate now comes from the line's own two figures.
-	const shownPhase = status.phase === 'reading the prompt' ? 'prefill' : status.phase;
-	const phase = status.tool ? `${shownPhase} ${status.tool}` : shownPhase;
-	const engineRate = status.speed ?? status.prefill_speed ?? null;
+	const shownPhase = statusSource.phase === 'reading the prompt' ? 'prefill' : statusSource.phase;
+	const phase = statusSource.tool ? `${shownPhase} ${statusSource.tool}` : shownPhase;
+	const engineRate = statusSource.speed ?? statusSource.prefill_speed ?? null;
+	// On a stale log the figure is the last COMPLETED turn's rate. Saying "during done" would be
+	// meaningless, so it is described as what it is.
+	const rateLabel = stale ? `last turn (${statusSource.elapsed ?? '?'} s)` : `during ${phase}`;
 
-	if (rateAllowed && engineRate) {
+	// A CACHED PREFILL IS NOT A RATE.
+	//
+	// The engine reuses its prompt cache, so a cached read genuinely "reads" 38,618 tokens in one
+	// second. Dividing those two produced 38,618 tok/s on the chip, which is not a speed the
+	// hardware has. The backend now flags that case instead of dividing, and the chip says
+	// "cached" rather than printing a fake number.
+	if (rateAllowed && statusSource.prefill_cached) {
+		chips.push({
+			label: 'prefill',
+			value: 'cached',
+			title: 'The prompt was already in the KV cache, so there is no read rate to report. A cached prefill is not a speed.'
+		});
+	} else if (rateAllowed && engineRate) {
 		chips.push({
 			label: 'engine',
 			value: `${engineRate} tok/s`,
 			title:
-				status.prefill_speed && !status.speed
-					? `Prompt tokens read over seconds spent reading, during ${phase}. The engine prints no rate on a prefill line, so these are its two figures divided, not a measured rate`
-					: `Engine's own rate from its log, during ${phase}. Not the measured arrival rate`
+				statusSource.prefill_speed && !statusSource.speed
+					? `Prompt tokens read over seconds spent reading, ${rateLabel}. The engine prints no rate on a prefill line, so these are its two figures divided, not a measured rate`
+					: `Engine's own rate from its log, ${rateLabel}. It updates about once a second, so it lags the live arrival rate. Hidden when the token source is set to live only${ageSuffix}`
 		});
-	} else if (rateAllowed && status.no_speed) {
+	} else if (rateAllowed && statusSource.no_speed) {
 		chips.push({ label: 'engine', value: 'no speed', title: 'The log line for this turn carries no speed, so no rate is inferred from it' });
 	}
 
@@ -85,7 +119,9 @@ export function engineChips(value: EngineStatusResponse | null, settings: Record
 	// counters on the row, so it shows only when the row is set to engine or both. The other one is the
 	// front-end arrival count in exStats.ts, and the two are not the same measurement.
 	const source = settings?.statsTokenSource ?? 'both';
-	if (!stale && (source === 'engine' || source === 'both')) {
+	// The window fill is carried state, not a live rate, so it is shown whether or not the log is
+	// currently ticking. It answers "how full is this chat" and that does not go stale.
+	if (source === 'engine' || source === 'both') {
 		const fill = value.fill;
 		if (fill?.fill && fill.window) {
 			// The window fill, which only grows across a chat. That is what makes it a window
@@ -116,8 +152,14 @@ export function engineChips(value: EngineStatusResponse | null, settings: Record
 		});
 	}
 
-	if (value.live === false && typeof value.age_seconds === 'number') {
-		chips.push({ label: 'log', value: `${value.age_seconds} s`, title: 'The log has not updated for this long, so these figures are not current' });
+	if (stale && typeof value.age_seconds === 'number') {
+		// Kept, but it is no longer the ONLY thing on the row. Its job is to say the rate above is
+		// the last turn's rather than a live number.
+		chips.push({
+			label: 'log',
+			value: `${value.age_seconds} s`,
+			title: 'The log has not updated for this long. The engine rate shown is the last completed turn; the window fill is current.'
+		});
 	}
 
 	return chips;

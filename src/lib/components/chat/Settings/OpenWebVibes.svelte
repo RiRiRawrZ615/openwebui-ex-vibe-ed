@@ -184,8 +184,13 @@
 								? 'bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-gray-100'
 								: 'text-gray-600 dark:text-gray-400 hover:bg-gray-50/40 dark:hover:bg-gray-800/40'}"
 							on:click={() => saveEx({ statsTokenSource: option })}
+						title={option === 'live'
+							? 'Live arrival rate only: measured as chunks arrive, updates in milliseconds. This is the fast one.'
+							: option === 'engine'
+								? "The engine's own rate from its log, which updates about once a second and lags. This is the slow one."
+								: 'Both rates side by side. They are different measurements and will differ on a tool-heavy turn.'}
 						>
-							{option}
+							{option === 'live' ? 'live (fast)' : option === 'engine' ? 'engine (slow)' : 'both'}
 						</button>
 					{/each}
 				</div>

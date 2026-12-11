@@ -1984,6 +1984,15 @@
 							}}
 						/>
 					</div>
+					<!-- Engine phase readout. ABOVE the composer box, on its own line.
+					     It has now been in all three places, so: INSIDE the box it read as a control and
+					     clipped to "engine i..." on a phone; BELOW the box it sat between the composer
+					     and the licence footer, which reads as part of the input's trailing area. Above
+					     the box is where a status belongs: it describes the conversation, not the input,
+					     and it is the last thing read before typing. -->
+					<div class="mx-auto w-full px-1 pb-0.5">
+						<EnginePulse />
+					</div>
 					<form
 						class="w-full flex flex-col gap-1.5 {recording ? 'hidden' : ''}"
 						on:submit|preventDefault={() => {
@@ -2468,11 +2477,6 @@
 
 							<div class=" flex justify-between mt-0.5 mb-2 mx-0.5 max-w-full" dir="ltr">
 								<div class="ml-1 self-end flex items-center">
-									<!-- The engine phase chip belongs in this row, not above the composer. It polled
-									     the engine log independently so it renders during prefill and thinking, when
-									     the message list has nothing new to hang a stats row on, and it needs no
-									     message state of its own to do that. -->
-									<EnginePulse />
 									<InputMenu
 										onCompare={openComparison}
 										bind:files

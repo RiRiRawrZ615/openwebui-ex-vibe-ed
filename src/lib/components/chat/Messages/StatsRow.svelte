@@ -30,6 +30,10 @@ leading tilde. Once the provider sends its usage block they are replaced with re
 	// already shows the fill, so this chip appears only when the figure had to come from the message
 	// list, which is an estimate and has to say so.
 	export let windowInfo: { fill: number | null; source: string; window: number | null } | null = null;
+	// True when this message has no stored usage block. The row still renders, because the engine
+	// chips are read live from the engine log and do not depend on it; this only tells the reader
+	// why the token figures are absent rather than zero.
+	export let usageMissing = false;
 
 	// The window figure is only meaningful during a turn, when the caller is tracking the
 	// message-list estimate. Showing it on a finished message would imply the window is still
@@ -70,6 +74,15 @@ leading tilde. Once the provider sends its usage block they are replaced with re
 		{#if approximate}
 			<span class="text-gray-400 dark:text-gray-600" title="Provider has not sent its usage block yet"
 				>est</span
+			>
+		{:else if usageMissing}
+			<!-- Says why the token figures are missing, in the row, where the reader is looking for
+			     them. Silence was the actual problem: an absent row is indistinguishable from a
+			     broken one. -->
+			<span
+				class="text-gray-400 dark:text-gray-600"
+				title="This message has no stored usage block, so there are no per-turn token figures to show. The engine chips above come from the live engine log and are unaffected."
+				>no usage</span
 			>
 		{/if}
 	</div>

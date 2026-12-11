@@ -36,6 +36,11 @@ DEFAULT_LINES = 400
 # pattern accepts both shapes.
 NUM = r"(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)"
 
+# Above this, a "prefill rate" is cache reuse rather than a read speed. Measured real reads on
+# this box run 1,000-2,500 tok/s; a cached prefill reports 20,000-40,000 because the tokens were
+# already in the KV cache. See parse_line.
+PREFILL_RATE_CEILING = 4000.0
+
 # The word after "of" is not always there. A prefill line reads "of 145,294 tokens", so the label is
 # optional and the number is what carries the budget.
 BUDGET = re.compile(rf"of\s+(?:budget|max|gen max)?\s*({NUM})")
@@ -140,14 +145,33 @@ def parse_line(line: str) -> dict | None:
     # per-turn count as if it were the window fill and the fraction moved in the wrong direction.
     prompt_tokens = tokens if phase == "reading the prompt" else None
 
-    # A prefill line carries no "tok/s" field at all, it counts tokens read and seconds so far, so
-    # SPEED never matches it and the chip had no rate to show for the one phase where a rate is the
-    # only thing that tells you the read is moving. The average here is two engine figures divided,
-    # not a measurement of its own, and callers label it that way.
+    # PREFILL RATE, AND WHY THE OBVIOUS DIVISION IS WRONG.
+    #
+    # A prefill line carries no "tok/s" field, it counts tokens read and seconds so far. Dividing
+    # those two directly is what put "absurd 4000+ toks" on the chip, and it is not a rate at all:
+    #
+    #     reading the prompt: 38,618 of 38,619 tokens, 1 s so far   -> 38,618 tok/s
+    #     reading the prompt: 40,214 of 40,218 tokens, 2 s so far   -> 20,107 tok/s
+    #     reading the prompt: 37,965 of 43,176 tokens, 8 s so far   ->  4,745 tok/s
+    #
+    # The engine reuses its prompt cache, so a turn whose prefix is already cached genuinely does
+    # "read" 38,618 tokens in one second. That is a cache hit, and calling it a rate makes the chip
+    # claim a speed the hardware does not have. The tell is in the numbers above: the figure falls
+    # as the read continues, because the cached part is counted instantly and only the fresh part
+    # takes time.
+    #
+    # So the rate is only reported when the read is actually slow enough to be a read. Above
+    # PREFILL_RATE_CEILING the honest answer is "cached", not a number, and the caller says so.
     prefill_speed = None
+    prefill_cached = False
     if prompt_tokens and elapsed:
         try:
-            prefill_speed = round(prompt_tokens / float(elapsed), 1)
+            rate = float(prompt_tokens) / float(elapsed)
+            if rate > PREFILL_RATE_CEILING:
+                # Not a measurement of the engine's read speed, a measurement of cache reuse.
+                prefill_cached = True
+            else:
+                prefill_speed = round(rate, 1)
         except (TypeError, ValueError, ZeroDivisionError):
             prefill_speed = None
 
@@ -161,6 +185,7 @@ def parse_line(line: str) -> dict | None:
         "no_speed": no_speed,
         "elapsed": elapsed,
         "prefill_speed": prefill_speed,
+        "prefill_cached": prefill_cached,
         "line": line,
     }
 
@@ -172,6 +197,14 @@ def tail(path: Path, max_lines: int = DEFAULT_LINES) -> list[str]:
         return []
     limit = max(1, int(max_lines or DEFAULT_LINES))
     return lines[-limit:]
+
+
+def _line_index(records: list[dict], target: dict) -> int:
+    """Position of a record in the file order. Used to decide which of two is newer."""
+    for index, record in enumerate(records):
+        if record is target:
+            return index
+    return -1
 
 
 def read_status(path: Path | str, max_lines: int = DEFAULT_LINES, max_age: int = 30) -> dict:
@@ -186,16 +219,39 @@ def read_status(path: Path | str, max_lines: int = DEFAULT_LINES, max_age: int =
     records = [parse_line(line) for line in lines]
     records = [record for record in records if record]
 
+    # THE NEWEST LINE WINS, AND A FINISHED TURN IS NOT RUNNING.
+    #
+    # The old loop took the newest non-done line as `running` and the newest done line as
+    # `last_done`, independently. Those can be from different turns, and the result was reported
+    # as the current phase:
+    #
+    #     ... answering: 46 of max 131072 tokens, 64.2 tok/s, 12 s
+    #     ... done: 78 tokens in 13 s (64.0 tok/s)
+    #
+    # That file ends on `done`, and the chip still showed "answering 64.2 tok/s" for as long as the
+    # poll cache lived, because `answering` was the newest non-done line in the window. Reported as
+    # "showed answering 64.2 tok/s for like 10 seconds after the model was done".
+    #
+    # The fix is to walk newest-first ONCE and let the first record decide. If the newest line is
+    # `done`, the engine is between turns and there is no running phase; the previous turn's figures
+    # are last_done, which is what the stale path already renders.
     running = None
     last_done = None
     for record in reversed(records):
-        if record["phase"] == "done":
-            if last_done is None:
+        if last_done is None:
+            # The first `done` we meet going backwards is the most recent completed turn.
+            if record["phase"] == "done":
                 last_done = record
-        elif running is None:
+                # A done line that is newer than every running line means nothing is running.
+                break
+        if running is None:
             running = record
-        if running and last_done:
-            break
+
+    # If a completed turn is newer than the running line, there is no live phase. Comparing age
+    # rather than list position, because the two were selected independently above.
+    if running is not None and last_done is not None:
+        if _line_index(records, last_done) > _line_index(records, running):
+            running = None
 
     # The last request size the engine reported. A turn that is still generating has no request size
     # of its own, so the window fill has to come from the most recent prefill reading plus what this

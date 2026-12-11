@@ -41,12 +41,36 @@
 	// inside the expanded panel so the narration the model wrote is never lost.
 	export let absorbed: Array<{ type?: string; text?: string }> = [];
 	export let allowEmbeds = false;
+	// Survives this component's remounts, which is the whole point of it. Keyed by group id.
+	const groupOpenState = new Map<string, boolean>();
+
 	export let compactPreview = false;
 	export let resolvable = false;
 	export let resolvingCallId = '';
 	export let onResolve: (callId: string, approved: boolean) => void = () => {};
 
-	let open = $settings?.expandDetails ?? false;
+	// MANUAL EXPANSION STICKS.
+	//
+	// `open` used to be a plain let seeded from the setting, and the component is keyed by token
+	// INDEX in MarkdownTokens. A detail group is a container that absorbs tool calls as they
+	// arrive, so every arriving call rebuilds the token and remounts this component, which reset
+	// `open` back to the setting. Opening a group to read one call and then watching it snap shut
+	// when the next call landed is that reset.
+	//
+	// So the expanded state is remembered outside the component lifetime, in a module-level map
+	// keyed by the group's id. The component keeps its own `open` for reactivity, but it seeds from
+	// the map and writes back on every toggle, so a remount restores what the user chose.
+	//
+	// Setting an explicit false is remembered too: a user who collapsed a group does not want it
+	// reopening on the next call. Only "never touched" falls through to the setting.
+	let open = groupOpenState.has(id)
+		? groupOpenState.get(id)
+		: ($settings?.expandDetails ?? false);
+
+	$: groupOpenState.set(id, open);
+
+	// A group whose calls are all finished does not need to stay open on its own, but a group the
+	// user opened by hand stays open regardless. That is the distinction the map preserves.
 
 	function parseJSONString(str: string) {
 		try {
@@ -119,12 +143,26 @@
 	$: hasRejected = tokens.some(
 		(t) => t?.attributes?.type === 'tool_calls' && t?.attributes?.status === 'rejected'
 	);
-	$: hasError = tokens.some(
+	// ERROR IS COUNTED, NOT JUST DETECTED.
+	//
+	// hasError used to be a plain .some(), so ONE tool call failing painted the whole collapsed
+	// group with a red X and read as "the run failed". A turn with 40 calls where one had a bad
+	// argument is a normal, recoverable event, and reporting it identically to a total failure is
+	// what made the icon untrustworthy.
+	//
+	// So the counts are tracked and the icon is proportional:
+	//   all calls failed      -> red X          (something really did go wrong)
+	//   some calls failed     -> amber ?        (worth a look, not a failure)
+	//   none failed           -> no icon at all (see below)
+	$: callTokens = tokens.filter((t) => t?.attributes?.type === 'tool_calls');
+	$: errorCount = callTokens.filter(
 		(t) =>
-			t?.attributes?.type === 'tool_calls' &&
-			(t?.attributes?.status === 'failed' ||
-				(t?.attributes?.done === 'true' && isToolResultError(decode(t?.text ?? ''))))
-	);
+			t?.attributes?.status === 'failed' ||
+			(t?.attributes?.done === 'true' && isToolResultError(decode(t?.text ?? '')))
+	).length;
+	$: toolCallTotal = callTokens.length;
+	$: hasError = toolCallTotal > 0 && errorCount >= toolCallTotal;
+	$: hasSomeErrors = errorCount > 0 && errorCount < toolCallTotal;
 
 	$: codeInterpreterCount = tokens.filter((t) => t?.attributes?.type === 'code_interpreter').length;
 
@@ -217,17 +255,31 @@
 						<Spinner className="size-4" />
 					</div>
 				{:else if hasRejected}
-					<div class="text-red-400 dark:text-red-500">
+					<div class="text-red-400 dark:text-red-500" title="A tool call was refused">
 						<XMark className="size-4" strokeWidth="2.5" />
 					</div>
-				{:else if toolCallCount > 0 && hasError}
-					<div class="text-red-500 dark:text-red-400">
+				{:else if hasError}
+					<!-- Every call in this group failed. -->
+					<div class="text-red-500 dark:text-red-400" title="All {toolCallTotal} tool calls failed">
 						<XMark className="size-4" strokeWidth="2.5" />
 					</div>
-				{:else if toolCallCount > 0}
-					<div class="text-[color:var(--owv-ok)]">
-						<CheckCircle className="size-4" strokeWidth="2" />
+				{:else if hasSomeErrors}
+					<!-- Some failed, which is recoverable and common. A question mark is honest: it
+					     says "look if you want", not "this run broke". -->
+					<div
+						class="text-amber-500 dark:text-amber-400"
+						title="{errorCount} of {toolCallTotal} tool calls failed"
+					>
+						<span class="font-medium">?</span>
 					</div>
+				{:else if hasActiveDetails === false && toolCallCount > 0}
+					<!-- NO CHECKMARK.
+					     A green tick on a collapsed group claims "these calls succeeded", but the group
+					     is a container, not a call: it cannot know that, and it was saying it while
+					     some calls inside had failed. A finished group that had no failures simply
+					     carries no icon. The only states worth a mark are the ones the reader needs to
+					     act on: running, refused, all-failed, some-failed. -->
+					<div></div>
 				{:else}
 					<div class="text-gray-400 dark:text-gray-500">
 						<Sparkles className="size-3.5" />

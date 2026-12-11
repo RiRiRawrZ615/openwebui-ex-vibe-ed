@@ -143,6 +143,69 @@ textarea::-webkit-resizer {
 	@apply underline;
 }
 
+/* ------------------------------------------------------------------------------------------
+   Phone bottom inset.
+
+   app.html sets viewport-fit=cover, which is what makes env(safe-area-inset-bottom) report the
+   home-indicator strip on a phone. Nothing was using it, so on a device with a home indicator
+   the composer sat flush against the bottom edge and the gesture bar overlapped the input.
+
+   Applied to the composer wrapper rather than the message list: the list's spacing should be
+   layout, not hardware, and this is the element that actually touches the bottom of the screen.
+   Zero on desktop and on phones without an indicator, so it costs nothing where it is not
+   needed. max() rather than a plain addition, so a device that reports a large inset does not
+   get double padding.                                                                         */
+
+.owv-composer-inset {
+	padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+}
+
+/* ------------------------------------------------------------------------------------------
+   Thinking prose.
+
+   Reasoning is not the answer, so it must not look like the answer. Before this, a reasoning
+   block rendered through plain .markdown-prose and inherited !text-[0.9375rem] with relaxed
+   leading, which made the model's working LARGER than its reply. The reply is what the user
+   came for.
+
+   Rules, and why each one:
+     italic            - the conventional signal for an aside or an inner voice, and it is what
+                         makes the block read as commentary at a glance.
+     one step smaller  - 0.875rem against the answer's 0.9375rem. Small enough to recede,
+                         large enough that long reasoning is still comfortable to read.
+     quieter colour    - inherited from the container (gray-500 / gray-400). No contrast
+                         failure: both are AA against the app surface and no pairing check is
+                         bypassed, because this is a text colour, not a background.
+     italic scoped to paragraphs, headings and list items only. NOT to code, pre, or table
+     cells: slanted monospace is harder to read and looks like a rendering fault, and a code
+     block inside reasoning is still code.                                                      */
+
+.thinking-prose,
+.thinking-prose.markdown-prose-sm {
+	font-size: 0.875rem;
+	line-height: 1.55;
+}
+
+.thinking-prose :where(p, li, h1, h2, h3, h4, h5, h6, blockquote) {
+	font-style: italic;
+}
+
+.thinking-prose :where(pre, code, kbd, samp, table, th, td) {
+	font-style: normal;
+}
+
+/* Tighten the vertical rhythm a little further than the answer's, because reasoning arrives in
+   many short paragraphs and inherited prose spacing makes it feel padded. */
+.thinking-prose :where(p) {
+	margin-top: 0;
+	margin-bottom: 0.375rem;
+}
+
+.thinking-prose :where(ul, ol) {
+	margin-top: 0.25rem;
+	margin-bottom: 0.375rem;
+}
+
 .drag-region {
 	-webkit-app-region: drag;
 }
@@ -273,9 +336,13 @@ select {
 	animation: smoothFadeIn 0.2s forwards;
 }
 
+/* A token fades in ONCE, when it first renders. 100ms was long enough that the visible tail
+   trailed the stream by a noticeable amount on every rebuild; 45ms still softens a chunked
+   arrival without being readable as a delay. Kept short on purpose: the goal is to hide the
+   seam between engine chunks, not to animate the text. */
 @keyframes fade-in-token {
 	from {
-		opacity: 0;
+		opacity: 0.55;
 	}
 	to {
 		opacity: 1;
@@ -283,7 +350,7 @@ select {
 }
 
 .fade-in-token {
-	animation: fade-in-token 100ms ease-out;
+	animation: fade-in-token 45ms ease-out;
 }
 
 .katex-mathml {

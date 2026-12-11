@@ -120,6 +120,9 @@ export type EngineStatusLine = {
 	// divides its own two figures so the row has a rate during prefill, and labels it as arithmetic
 	// rather than as a measurement.
 	prefill_speed?: number | null;
+	// True when the prompt came from the KV cache, so tens of thousands of tokens were "read" in
+	// a second. That is a cache hit, not a read rate, and the chip labels it rather than dividing.
+	prefill_cached?: boolean;
 	no_speed?: boolean;
 	elapsed?: number;
 	line: string;

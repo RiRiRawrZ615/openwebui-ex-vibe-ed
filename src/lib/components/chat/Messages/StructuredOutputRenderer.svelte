@@ -153,7 +153,33 @@
 			chevronStrokeWidth="3"
 			chevron={true}
 		>
-			<div slot="content" class="mt-1">
+			<!-- Thinking is deliberately NOT the same type as the answer.
+			     The body used to inherit .markdown-prose, which is !text-[0.9375rem] with relaxed
+			     leading, so a reasoning block rendered LARGER and looser than the reply it was
+			     reasoning about. That is backwards: it draws the eye to the working and away from
+			     the answer. Now it is one step down in size, italic, and quieter in colour, so it
+			     reads as margin notes rather than as the main voice.
+			     Size is 0.875rem against the answer's 0.9375rem, and the italic is scoped to the
+			     prose paragraphs rather than the container, because italics would otherwise hit
+			     code blocks and math too. -->
+			<!-- A BOX, not a left rule.
+			     The left rule was doubled. Reasoning routinely contains "> " blockquotes, and
+			     .markdown-prose-sm gives every blockquote its own border-s-2, so the wrapper's
+			     rule and the quote's rule appeared side by side as two parallel bars with a gap
+			     between them. A boxed surface has no competing edge to collide with, so the same
+			     nesting reads correctly, and it recedes through the background rather than a line.
+			     The box is inset (mx-0.5) so it does not fight the reply's own text column, and it
+			     sits on a translucent surface so it works in both light and dark without a hard
+			     border colour that would need checking against the theme. -->
+			<div
+				slot="content"
+				class="markdown-prose-sm thinking-prose mt-1.5 mb-2 mx-0.5 rounded-lg bg-gray-50/60 px-3 py-2 text-gray-500 dark:bg-white/[0.03] dark:text-gray-400"
+			>
+				<!-- The class goes on THIS wrapper, not on <Markdown>. Markdown.svelte declares no
+				     class prop and forwards no rest props, so a class passed to it is silently
+				     dropped. The answer does the same thing: ContentRenderer wraps it in a
+				     markdown-prose div. Passing the class to the component was the first attempt
+				     at this fix and it rendered nothing at all. -->
 				<Markdown
 					id={`${id}-${displayItem.id}-md`}
 					{chatId}
