@@ -122,10 +122,17 @@
 
 		// Remember a boundary that is safe to cut at: the start of the last token, provided that
 		// token is not something whose meaning depends on what follows. Only while streaming.
+		// The boundary always cuts BEFORE the last token, whatever its type. The old rule
+		// refused unsafe types (code, table, list, blockquote, html), which sounds safe and is
+		// backwards: an unfinished fence or list is exactly the incomplete part that must be
+		// re-lexed, and refusing it as a boundary meant every update fell back to a FULL lex of
+		// the message. Reasoning blocks are nothing but lists and fences, so reasoning-heavy
+		// turns paid O(message) per update at up to 16 Hz: the crawl that grows with the
+		// reasoning block (measured 2026-12-11: engine 68.9 tok/s vs 23.3 tok/s arrival on a
+		// 565k-window chat). Re-lexing the open token costs its own size, not the message's.
 		if (!done && tokens.length > 1) {
 			const last = tokens[tokens.length - 1];
-			const unsafe = ['code', 'table', 'blockquote', 'list', 'hr', 'html'].includes(last.type);
-			if (!unsafe && typeof last.raw === 'string' && last.raw.length) {
+			if (typeof last.raw === 'string' && last.raw.length) {
 				stableTokens = tokens.slice(0, -1);
 				lastSpliceBoundary = processed.length - last.raw.length;
 			}
@@ -165,6 +172,9 @@
 	//   2. While streaming, only the trailing region is re-lexed when the prefix is unchanged.
 	//      See parseTokens below. This is the change that actually keeps the cost flat.
 	const MIN_PARSE_INTERVAL_MS = 60;
+	// Parse cost is O(message), so the floor scales with size: see the enforced floor below.
+	const parseIntervalMs = (len) =>
+		len > 500000 ? 300 : len > 100000 ? 150 : MIN_PARSE_INTERVAL_MS;
 	let lastParseAt = 0;
 
 	const updateHandler = (content) => {
@@ -182,16 +192,23 @@
 		}
 		if (pendingUpdate) return;
 		const now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
-		const wait = Math.max(0, MIN_PARSE_INTERVAL_MS - (now - lastParseAt));
-		pendingUpdate = requestAnimationFrame(() => {
+		// ENFORCED size-adaptive floor. The old code computed `wait` and then discarded it
+		// (void wait), so every content change scheduled a rAF immediately and megabyte
+		// messages paid a full update every frame. Scale the interval with size so per-second
+		// work stays bounded: 60ms under 100k chars, 150ms under 500k, 300ms above.
+		const interval = parseIntervalMs((content ?? '').length);
+		const wait = Math.max(0, interval - (now - lastParseAt));
+		const runParse = () => {
 			pendingUpdate = null;
 			lastParseAt = (typeof performance !== 'undefined' ? performance.now() : Date.now());
 			parseTokens();
-		});
+		};
 		if (wait > 0) {
-			// Not used to delay the frame, only to decide whether to schedule at all; the
-			// rAF above already coalesces bursts. Kept for clarity of the intent.
-			void wait;
+			pendingUpdate = setTimeout(() => {
+				pendingUpdate = requestAnimationFrame(runParse);
+			}, wait);
+		} else {
+			pendingUpdate = requestAnimationFrame(runParse);
 		}
 	};
 

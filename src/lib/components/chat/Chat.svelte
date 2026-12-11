@@ -3199,8 +3199,26 @@
 
 	let scrollRAF = null;
 	let contentsRAF = null;
+	// Trailing-edge throttle (2026-12-11 crawl work): scrolling a megabyte DOM forces layout,
+	// and per-frame auto-scroll during streaming turned every token into a reflow of the
+	// active message. Cap at ~6Hz with a trailing call so the final position always lands.
+	let lastAutoScrollAt = 0;
+	let scrollTrailing: ReturnType<typeof setTimeout> | null = null;
 	const autoScrollToBottom = () => {
 		if (!shouldAutoScrollResponse()) return;
+
+		const nowMs = Date.now();
+		const wait = 150 - (nowMs - lastAutoScrollAt);
+		if (wait > 0) {
+			if (scrollTrailing) clearTimeout(scrollTrailing);
+			scrollTrailing = setTimeout(() => {
+				scrollTrailing = null;
+				lastAutoScrollAt = Date.now();
+				if (shouldAutoScrollResponse()) void scrollToBottom();
+			}, wait);
+			return;
+		}
+		lastAutoScrollAt = nowMs;
 
 		if (!scrollRAF) {
 			scrollRAF = requestAnimationFrame(async () => {
