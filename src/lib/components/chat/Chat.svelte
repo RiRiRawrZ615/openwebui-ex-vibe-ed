@@ -1470,7 +1470,8 @@
 			);
 			return;
 		}
-		console.log(event);
+		// Per-event console.log removed: at socket-event rates with DevTools open it pins
+		// every event object and burns main-thread time the stream cannot spare.
 		if (event?.data?.type === 'voice:play_animation') {
 			cb?.(
 				routeAvatarAnimation(eventTarget, event, {

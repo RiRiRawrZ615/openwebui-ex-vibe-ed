@@ -232,9 +232,8 @@
 		(model?.info?.meta?.capabilities?.status_updates ?? true) &&
 		statusEntries.length > 0 &&
 		!(statusEntries.at(-1)?.hidden ?? false);
-	$: visibleResponseContent =
-		getOutputText(message.output) || removeAllDetails(message.content ?? '');
-	$: hasResponseContent = Boolean((message.content ?? '').trim() || message.output?.length);
+	// visibleResponseContent, hasResponseContent and liveTokenCount moved below: they are
+	// whole-message computations and must not run per socket event. See EX_STATS throttle.
 
 	// EX live stats. Content changes drive this, so tok/s reflects the actual arrival
 	// rate during generation rather than a guess. Providers usually report usage only in
@@ -266,23 +265,79 @@
 		engineValue = engineStatus(exSettings, localStorage.token);
 	}
 	$: exEngineChips = engineChips(engineValue, exSettings);
-	$: liveTokenCount =
-		estimateTokens(visibleResponseContent) + estimateTokens(getReasonedText(message?.output));
+	// THROTTLED STATS RECOMPUTE (the streaming crawl, part two).
+	//
+	// visibleResponseContent, hasResponseContent and liveTokenCount are all functions of
+	// the WHOLE message: removeAllDetails runs several global regex passes plus a code-fence
+	// split over every character, and getOutputText/getReasonedText re-join the whole output
+	// array. A streaming message swaps its store object on every socket event, which
+	// reassigns `message` in the probe above, which re-ran every unguarded `$:` reading it.
+	// Per event that is O(message length) of regex and string work, and over a turn that
+	// grows to N characters it is N^2 in total: the crawl that worsens the longer the turn
+	// runs while the engine sits flat at full speed. Markdown.svelte's lexer got the same
+	// treatment for the same reason; this is the identical fault in the stats layer above it.
+	//
+	// So the recompute runs on a 100 ms floor instead of per event. Ten updates a second is
+	// below the visible floor (the markdown parser already renders on a ~60 ms cadence) and
+	// the arrival sampler keeps a 1.5 s window, so the tok/s figure stays honest. Done
+	// messages compute once, immediately and exactly; the done transition always recomputes
+	// immediately so final figures are never stale.
+	const EX_STATS_MIN_INTERVAL_MS = 100;
+	let visibleResponseContent = '';
+	let hasResponseContent = false;
+	let liveTokenCount = 0;
+	let exStatsTimer: ReturnType<typeof setTimeout> | null = null;
+	let exStatsLastAt = 0;
 
-	$: if (message && message.role === 'assistant' && !message.done && exSettings.liveStats) {
-		if (liveStartMs === null) {
-			liveStartMs = message.timestamp ?? Date.now();
-			exArrival.reset();
+	const exRecomputeStats = () => {
+		exStatsLastAt = Date.now();
+		visibleResponseContent =
+			getOutputText(message.output) || removeAllDetails(message.content ?? '');
+		hasResponseContent = Boolean((message.content ?? '').trim() || message.output?.length);
+		liveTokenCount =
+			estimateTokens(visibleResponseContent) + estimateTokens(getReasonedText(message?.output));
+		if (message && message.role === 'assistant' && !message.done && exSettings.liveStats) {
+			if (liveStartMs === null) {
+				liveStartMs = message.timestamp ?? Date.now();
+				exArrival.reset();
+			}
+			liveElapsedSec = Math.max(0, (Date.now() - liveStartMs) / 1000);
+			liveRate = exArrival.record(liveTokenCount);
 		}
-		liveElapsedSec = Math.max(0, (Date.now() - liveStartMs) / 1000);
-		// Feeds the trailing window. Called on every content change, which is what makes the
-		// figure instantaneous rather than a lifetime average.
-		liveRate = exArrival.record(liveTokenCount);
-	}
+	};
+
+	const exScheduleStats = () => {
+		if (message?.done) {
+			if (exStatsTimer) {
+				clearTimeout(exStatsTimer);
+				exStatsTimer = null;
+			}
+			exRecomputeStats();
+			return;
+		}
+		const wait = EX_STATS_MIN_INTERVAL_MS - (Date.now() - exStatsLastAt);
+		if (wait <= 0) {
+			exRecomputeStats();
+			return;
+		}
+		// Trailing edge only: one pending timer carries the latest content, so a burst of
+		// socket events collapses into at most one recompute per interval.
+		if (!exStatsTimer) {
+			exStatsTimer = setTimeout(() => {
+				exStatsTimer = null;
+				exRecomputeStats();
+			}, wait);
+		}
+	};
+
+	$: if (message) exScheduleStats();
 	$: if (message?.done) {
 		liveStartMs = null;
 		liveElapsedSec = 0;
 	}
+	onDestroy(() => {
+		if (exStatsTimer) clearTimeout(exStatsTimer);
+	});
 
 	// Message-list estimate only. System prompt and tool schemas are not counted here,
 	// so the row labels the window as message-only.
@@ -294,12 +349,15 @@
 	// it is O(chat) per token and the other half of why a long turn crawled the client.
 	// Only the live message renders this figure at all: the StatsRow on a done message
 	// (line with exStats) does not carry windowTokens. So only the live message computes
-	// it, at most once a second; the window chip does not need token-rate freshness.
+	// it, at most once every five seconds; the window chip does not need token-rate
+	// freshness, and on a long chat this is the most expensive line in the component (a
+	// full-chain walk plus a JSON stringify of every message), so its cadence is a
+	// performance knob, not a display choice.
 	let exWindowTokens = 0;
 	let exWindowAt = 0;
 	$: if (message && message.role === 'assistant' && !message.done && exSettings.liveStats) {
 		const now = Date.now();
-		if (now - exWindowAt >= 1000) {
+		if (now - exWindowAt >= 5000) {
 			exWindowAt = now;
 			exWindowTokens = estimateMessagesTokens(createMessagesList(history, message.id));
 		}
