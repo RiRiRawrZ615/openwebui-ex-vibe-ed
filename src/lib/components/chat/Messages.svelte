@@ -438,9 +438,14 @@
 	};
 
 	const deleteMessage = async (messageId) => {
-		const messageToDelete = history.messages[messageId];
-		const parentMessageId = messageToDelete.parentId;
-		const childMessageIds = messageToDelete.childrenIds ?? [];
+		// Null-safe graph surgery (2026-12-11): blob-era chats can have holes in the
+		// client history map, and clicking delete on a message missing from the map
+		// (or a parent without childrenIds) used to throw before the fetch fired,
+		// so no DELETE ever reached the server. Local surgery is an optimistic
+		// preview only; the backend is the source of truth and always gets asked.
+		const messageToDelete = history.messages?.[messageId];
+		const parentMessageId = messageToDelete?.parentId;
+		const childMessageIds = messageToDelete?.childrenIds ?? [];
 
 		// Collect all grandchildren
 		const grandchildrenIds = childMessageIds.flatMap(
@@ -450,9 +455,9 @@
 		// Update parent's children
 		if (parentMessageId && history.messages[parentMessageId]) {
 			history.messages[parentMessageId].childrenIds = [
-				...history.messages[parentMessageId].childrenIds.filter((id) => id !== messageId),
+				...(history.messages[parentMessageId].childrenIds ?? []),
 				...grandchildrenIds
-			];
+			].filter((id) => id !== messageId);
 		}
 
 		// Update grandchildren's parent
