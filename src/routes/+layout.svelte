@@ -110,6 +110,31 @@
 		}
 	});
 
+	// BUILD-UPDATE WATCHDOG. kit.version polling flips updated.current when the
+	// served build's baked hash differs from the one compiled into this page, but
+	// the only consumer was beforeNavigate above, so a tab parked on one URL all
+	// day never noticed a deploy: a fix could sit in the served assets from the
+	// hour it was built while the tab kept running the old bundle. Poll the flag
+	// here and reload as soon as a new build is detected, gated so a deploy never
+	// drops a live stream: while any chat is mid-generation (chat:active events on
+	// the same socket, tracked below) the reload waits and fires the moment the
+	// last one clears. beforeNavigate stays as the backstop.
+	let buildWatchdogTimer = null;
+	let buildActivityOff = null;
+	let buildReloadPending = false;
+	const activeChatIds = new Set();
+
+	const tryBuildReload = async () => {
+		if (!updated.current || mfaManagement) return;
+		if (activeChatIds.size > 0) return; // retried when the last chat goes idle
+		if (buildReloadPending) return;
+		buildReloadPending = true;
+		await unregisterServiceWorkers();
+		location.href = location.href;
+	};
+
+	buildWatchdogTimer = setInterval(() => void tryBuildReload(), 60_000);
+
 	setContext('i18n', i18n);
 	/** @type {import('$lib/components/auth/MfaManagement.svelte').MfaManagementFlow | null} */
 	let mfaManagement = null;
@@ -189,6 +214,23 @@
 			auth: (cb) => cb({ token: localStorage.token })
 		});
 		await socket.set(_socket);
+
+		// chat:active activity gate for the build-update watchdog: a reload must
+		// never land mid-generation, so remember which chats are streaming and
+		// re-check the pending reload when the last one finishes.
+		const onBuildActivity = (event) => {
+			const data = event?.data;
+			if (data?.type !== 'chat:active' || !event?.chat_id) return;
+			if (data?.data?.active === true) {
+				activeChatIds.add(event.chat_id);
+			} else {
+				activeChatIds.delete(event.chat_id);
+				void tryBuildReload();
+			}
+		};
+		buildActivityOff?.();
+		_socket.on('events', onBuildActivity);
+		buildActivityOff = () => _socket.off('events', onBuildActivity);
 
 		_socket.on('connect_error', (err) => {
 			console.log('connect_error', err);
@@ -1463,6 +1505,8 @@
 
 	onDestroy(() => {
 		bc.close();
+		if (buildWatchdogTimer) clearInterval(buildWatchdogTimer);
+		buildActivityOff?.();
 	});
 </script>
 
