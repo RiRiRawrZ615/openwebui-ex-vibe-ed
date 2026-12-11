@@ -1574,8 +1574,12 @@ class ChatTable:
                 # real graph. 2026-12-11.
                 history = chat.get('history') or {}
                 if not history.get('messages'):
+                    # Pass the transaction's session: the no-db form opens a SECOND
+                    # connection, which deadlocks against the write transaction this
+                    # method already holds (delete hung the UI and rolled back, leaving
+                    # the message in place). 2026-12-11.
                     history = {
-                        'messages': await ChatMessages.get_messages_map_by_chat_id(id) or {},
+                        'messages': await ChatMessages.get_messages_map_by_chat_id(id, db=session) or {},
                         'currentId': chat_item.current_message_id,
                     }
                 parent_id = ((history.get('messages') or {}).get(message_id) or {}).get('parentId')
