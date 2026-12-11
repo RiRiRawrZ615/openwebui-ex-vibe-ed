@@ -198,7 +198,7 @@ keep pulsing, which is what made it look like work was still happening.
 	     with max-w-[22rem], so the row gave it less width than it asked for and it rendered as
 	     "engine i..." with the value cut off and no way to read it. -->
 	<span
-		class="ex-pulse inline-flex w-fit max-w-[min(100%,22rem)] min-h-[1.5rem] flex-nowrap items-center gap-1.5 rounded-2xl border border-gray-50 dark:border-gray-850 bg-white dark:bg-gray-900 px-2 py-1 font-mono text-[0.6875rem] leading-none text-gray-500 dark:text-gray-400"
+		class="ex-pulse inline-flex max-w-80 shrink-0 min-h-[1.5rem] flex-nowrap items-center gap-1.5 overflow-hidden rounded-2xl border border-gray-50 dark:border-gray-850 bg-white dark:bg-gray-900 px-2 py-1 font-mono text-[0.6875rem] leading-none text-gray-500 dark:text-gray-400"
 		aria-label="engine phase"
 		aria-live="polite"
 		title={view.title}
