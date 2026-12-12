@@ -76,6 +76,8 @@
 	let lastContent = '';
 	let lastParsedContent = '';
 	let deferredLexPending = false;
+	let deferredLexCount = 0;
+	const DEFERRED_LEX_MAX = 3;
 	let lastProcessed = ''
 	// Tokens proven complete up to lastSpliceBoundary, and where that cut is.
 	let stableTokens = [];
@@ -115,22 +117,37 @@
 
 		lastProcessed = processed;
 		if (canSplice) {
+			deferredLexCount = 0;
 			const tail = processed.slice(lastSpliceBoundary);
 			const tailTokens = marked.lexer(tail);
 			tokens = [...stableTokens, ...tailTokens];
-		} else if (!done && lastParsedContent.length > 0) {
-			// Streaming and the prefix check failed: a full lex this tick would stall
-			// the stream and then burst (the catch-up feel). Keep the last good render
-			// for this tick and schedule ONE coalesced full lex shortly after. 2026-12-12.
-			if (!deferredLexPending) {
-				deferredLexPending = true;
-				setTimeout(() => {
-					deferredLexPending = false;
-					if (lastProcessed) updateHandler(lastProcessed);
-				}, 400);
+		} else if (!done && lastParsedContent.length > 0 && lastSpliceBoundary > 0) {
+			// Streaming and the prefix check failed WITH an established splice state: a full
+			// lex this tick would stall the stream and then burst (the catch-up feel). Keep
+			// the last good render for this tick and schedule ONE coalesced full lex shortly
+			// after. Bounded: after DEFERRED_LEX_MAX consecutive defers, force the full lex
+			// anyway, so persistent prefix instability degrades to the old per-tick behaviour
+			// instead of freezing the message. 2026-12-12.
+			deferredLexCount += 1;
+			if (deferredLexCount <= DEFERRED_LEX_MAX) {
+				if (!deferredLexPending) {
+					deferredLexPending = true;
+					setTimeout(() => {
+						deferredLexPending = false;
+						if (lastProcessed) updateHandler(lastProcessed);
+					}, 400);
+				}
+				return;
 			}
-			return;
+			deferredLexCount = 0;
+			tokens = marked.lexer(processed);
 		} else {
+			// No splice state yet (first parse, or a message whose tokens so far form one
+			// token) or the message is done: the ONLY correct action is a full lex. Deferring
+			// here was the 2026-12-12 total-freeze bug: lastSpliceBoundary stays 0 forever,
+			// every tick deferred, and the message rendered nothing until done=true forced a
+			// full parse (the refresh-to-see-it bug).
+			deferredLexCount = 0;
 			tokens = marked.lexer(processed);
 		}
 		lastParsedContent = processed;
