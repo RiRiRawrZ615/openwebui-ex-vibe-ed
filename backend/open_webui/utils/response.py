@@ -609,7 +609,8 @@ def handle_responses_streaming_event(
             item = new_output[output_index].copy()
             new_output[output_index] = item
 
-            if 'content' not in item:
+            # stock v0.14.0 port: providers may open reasoning items with content null
+            if item.get('content') is None:
                 item['content'] = []
             else:
                 # Copy content list
@@ -692,7 +693,8 @@ def handle_responses_streaming_event(
                             key = delta_type
 
                         content_index = data.get('content_index', 0)
-                        if 'content' not in item:
+                        # stock v0.14.0 port: null content guard
+                        if item.get('content') is None:
                             item['content'] = []
                         else:
                             item['content'] = list(item['content'])
@@ -738,7 +740,8 @@ def handle_responses_streaming_event(
                             # Reasoning body updates -> item['content']
                             key = 'text'
                             content_index = data.get('content_index', 0)
-                            if 'content' not in item:
+                            # stock v0.14.0 port: null content guard
+                            if item.get('content') is None:
                                 item['content'] = []
                             else:
                                 item['content'] = list(item['content'])
