@@ -107,6 +107,14 @@ fi
 /usr/lib/systemd/system/openwebvibes.service
 
 %changelog
+* Sat Dec 12 2026 Qwen 4 <qwen@localhost> - 1.2.0-1.rc16
+- Tool-result images ride the native path for strata targets; the converter strip stays
+  for other connections with a deduped user-role re-ride fallback. Vision sidecar no
+  longer consulted (native-only directive); EX_VISION_* env overrides kept for re-enable.
+- EX dup-probe IN/OUT provider-layer diagnostics added for the user-message duplication
+  bug; verification record and the attribution decision tree live in CHANGELOG.md
+  [1.2.0-rc16].
+
 * Tue Nov 10 2026 Qwen 3.8 <qwen@localhost> - 1.2.0-1.rc1
 - Release marked as requiring rework. The context gate in this tree is retired in favor of an external
   proxy in front of the engine; the visual layer lives on in openwebvibes-v2, which is a separate,

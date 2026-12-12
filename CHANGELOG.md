@@ -8,6 +8,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- Fork section. Entries below this marker describe upstream Open WebUI, not this build. -->
 
 
+## [1.2.0-rc16] - 2026-12-12
+
+The image-carriage and duplication-trap release: tool-result images reach the engine
+for certain, and a provider-layer probe attributes any future user-message duplication
+to its owning layer within one turn.
+
+### Fixed
+
+- **Tool-result images are no longer stripped before the engine.** The Chat
+  Completions converter's blanket strip (right for OpenAI, blind for strata) deleted
+  image_url parts from tool messages *after* the middleware shim had verified they
+  rode, while strata encodes and perceives both image_url parts in a tool message and
+  input_image parts in function_call_output: tool images never reached the encoder.
+  That was the "image didn't go through" failure. Strata targets now keep tool content
+  intact (native mmproj path, single delivery); other connections keep the strip plus
+  an immediate deduped re-ride of the stripped images as user-role image_url parts.
+
+### Changed
+
+- **Vision is native-only.** The Qwen3.5-0.8B VL sidecar is no longer consulted on
+  tool-result images. EX_VISION_MAX_TOKENS / EX_VISION_CHAR_CAP env overrides are kept
+  so the sidecar path can be re-enabled without a code change; the neutral literal
+  prompt and raised caps from earlier the same day remain defined on that dormant path.
+
+### Added
+
+- **EX dup-probe: layer-boundary diagnostics for user-message duplication.** IN/OUT
+  logging at the provider layer on every engine call: message counts, user-role count,
+  and user-content lengths. Verified 2026-12-12: provider payloads clean across an
+  agentic turn (user counts track the true message counts exactly, IN==OUT on every
+  call); an engine marker test answers 1 on both cold and cache-warm repeats; the DB
+  stores each message once; the UI is clean. The root cause of the pre-probe turn-8
+  incident was not directly captured; the probe stays armed as a trap so any
+  recurrence is attributed within one turn: a climbing user count means the
+  frontend/middleware re-adds, and clean-at-OUT with copies visible to the model means
+  the engine's conversation cache re-inserts.
+
 ## [1.2.0-rc15] - 2026-12-11
 
 The harness retirement release: injected citations are gone, the engine chip is remade,
