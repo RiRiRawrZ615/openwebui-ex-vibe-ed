@@ -5589,12 +5589,16 @@ async def streaming_chat_response_handler(response, ctx):
                         nonlocal last_delta_flush_at
 
                         if delta_count >= threshold and last_delta_data:
+                            # Always the delta form. The continuing branch used to send
+                            # full_output() per flush, i.e. the whole turn's tool results and
+                            # reasoning over the wire every flush; on a huge chat that is the
+                            # crawl the client could not outrun. Deltas carry adjusted indices
+                            # already (get_response_delta_key / full_output_index), so the
+                            # client applies them the same way in both modes. 2026-12-12.
                             await event_emitter(
                                 {
                                     'type': 'chat:completion' if continuing else 'response:completion',
-                                    'data': {'output': full_output(), 'type': last_delta_data.get('type')}
-                                    if continuing
-                                    else last_delta_data,
+                                    'data': last_delta_data,
                                 }
                             )
                             delta_count = 0
@@ -5657,9 +5661,7 @@ async def streaming_chat_response_handler(response, ctx):
                         await event_emitter(
                             {
                                 'type': 'chat:completion' if continuing else 'response:completion',
-                                'data': {'output': full_output()}
-                                if continuing
-                                else get_response_completion_event_data(response_data),
+                                'data': get_response_completion_event_data(response_data),
                             }
                         )
                         stream_size = 0
