@@ -122,6 +122,14 @@ def read_previous_context(
     return previous_context_message(pasted, settings)
 
 
+# 2026-12-12, RiRi's order: "get rid of any compactor/shedding". The shed passes
+# and the rollover carry silently rewrote the prompt under the engine's feet, and
+# every surprise traced back to that rewriting. Hard-off at the source: the gate
+# measures and reports honestly (refusal when over window) and never mutates.
+SHED_ENABLED = False
+ROLLOVER_ENABLED = False
+
+
 def rollover_check(shape_report: dict, settings: dict) -> bool:
     """Whether this turn crossed the rollover point.
 
@@ -846,7 +854,7 @@ def prompt_gate(
     # re-measures after each pass and keeps shedding until the prompt is under the threshold, or
     # until a pass makes no progress. Each pass is logged with the number before and after it.
     shed_target = max(1, int(budget * keep_ratio))
-    if settings.get("rollover") and settings.get("rolloverShed") and report["trigger"]:
+    if SHED_ENABLED and settings.get("rollover") and settings.get("rolloverShed") and report["trigger"]:
         counter = lambda m: int(message_tokens(m) * calibration)
         # 0 means do not shed. max(1, ...) turned "off" into "one pass anyway".
         try:

@@ -115,6 +115,7 @@ from open_webui.utils.ex_wiring import (
     journal_window,
     loop_check,
     shape_retry_decision,
+    ROLLOVER_ENABLED,
     mark_rollover,
     read_previous_context,
     reasoning_on_demand,
@@ -2821,7 +2822,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                     if message.get('role') == 'user' and message.get('content'):
                         newest_user = str(message.get('content'))
                         break
-                ex_index = rollover_index_block(DATA_DIR, metadata.get('chat_id', ''), ex_settings, ex_user_id)
+                ex_index = rollover_index_block(DATA_DIR, metadata.get('chat_id', ''), ex_settings, ex_user_id) if ROLLOVER_ENABLED else ''
                 if ex_index:
                     ex_context_blocks.append({'role': 'system', 'content': ex_index})
                 ex_context_blocks.extend(
@@ -2992,7 +2993,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
         # Crossing the rollover point now has to shrink the prompt, not only record where the next
         # chat should look. The trigger reads the post-materialization count, so it cannot be fooled
         # by tool output that has not been turned into messages yet.
-        if ex_settings.get('rollover') and ex_gate.get('trigger'):
+        if ROLLOVER_ENABLED and ex_settings.get('rollover') and ex_gate.get('trigger'):
             ex_carry = mark_rollover(DATA_DIR, metadata.get('chat_id', ''), getattr(user, 'id', '') or '')
             if ex_carry:
                 metadata['exRollover'] = {**ex_carry, 'shed': bool(ex_gate.get('shed'))}
