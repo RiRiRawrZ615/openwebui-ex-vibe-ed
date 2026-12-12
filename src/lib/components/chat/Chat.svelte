@@ -4750,6 +4750,12 @@
 	const exFailureState = new Map<string, { count: number; lastAt: number; timer?: any }>();
 	const EX_INSTANT_WINDOW_MS = 4000;
 	const EX_MAX_INSTANT_FAILURES = 3;
+	// Lifetime retry budget per message id. Unlike exFailureState this is never reset by a
+	// partial success, so it is the hard stop for retry storms. 2026-12-12.
+	const exRetryTotals = new Map<string, number>();
+	const EX_MAX_TOTAL_RETRIES = 3;
+	const EX_PERMANENT_ERROR =
+		/could not be read|cannot read the image|Incorrect padding|exceeds the context window|invalid request|leaves no room to answer/i;
 
 	const clearFailureState = (messageId: string) => {
 		const state = exFailureState.get(messageId);
@@ -4795,12 +4801,35 @@
 	const scheduleAutoContinue = (responseMessage, errorMessage: string) => {
 		if (!$settings) return;
 		const ex = resolveExSettings($settings);
-		// autoRetry is the existing EX switch for "keep going after a failure"; resumeOnCrash is
-		// the separate one for a turn that died mid-work. Either being on is enough here, because
-		// both describe the same intent from the user's side.
-		if (!ex.autoRetry && !ex.resumeOnCrash) return;
+		// autoRetry is THE switch for this path (2026-12-12): resumeOnCrash used to also
+		// enable it, so turning the GUI's auto-retry off while resume-on-crash stayed on
+		// changed nothing and the retry storm continued. resumeOnCrash governs the backend
+		// crash checkpoint, not this client-side error continue.
+		if (!ex.autoRetry) return;
 
 		const id = responseMessage.id;
+
+		// Permanent failures never heal by repeating: an unreadable image, a base64 payload
+		// with bad padding, or a prompt that exceeds the window fails identically forever.
+		// The old code re-sent them until the instant-window counter happened to reset,
+		// which is how one poisoned image produced a ~220-request storm.
+		if (EX_PERMANENT_ERROR.test(errorMessage ?? '')) {
+			console.warn(`auto-continue skipped for ${id}: permanent error`);
+			toast.error('Automatic retry skipped: this error will not change if the request is repeated.');
+			return;
+		}
+
+		// Hard total cap per message. The instant-failure counter resets whenever a turn
+		// produces any content, so a flapping failure could retry forever; this one never
+		// resets and stops the storm even when every attempt partially succeeds.
+		const total = (exRetryTotals.get(id) ?? 0) + 1;
+		if (total > EX_MAX_TOTAL_RETRIES) {
+			console.warn(`auto-continue stopped for ${id}: ${total} total failures`);
+			toast.error('Automatic retry stopped after three total failures. Not retrying.');
+			return;
+		}
+		exRetryTotals.set(id, total);
+
 		const now = Date.now();
 		const previous = exFailureState.get(id);
 		const recent = previous && now - previous.lastAt < EX_INSTANT_WINDOW_MS ? previous.count : 0;

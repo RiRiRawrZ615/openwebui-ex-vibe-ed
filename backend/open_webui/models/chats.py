@@ -1584,16 +1584,22 @@ class ChatTable:
                 # 'history messed up after deleting a message' report. Load from rows (with
                 # the legacy self-heal) so the mutation and the row deletes operate on the
                 # real graph. 2026-12-11.
-                history = chat.get('history') or {}
-                if not history.get('messages'):
-                    # Pass the transaction's session: the no-db form opens a SECOND
-                    # connection, which deadlocks against the write transaction this
-                    # method already holds (delete hung the UI and rolled back, leaving
-                    # the message in place). 2026-12-11.
-                    history = {
-                        'messages': await ChatMessages.get_messages_map_by_chat_id(id, db=session) or {},
-                        'currentId': chat_item.current_message_id,
-                    }
+                # Rows are the truth (post-rc12 differential save); the blob is only
+                # for chats that were never migrated. The old guard preferred a NON-EMPTY
+                # blob history over the rows, and a turn that died mid-stream leaves
+                # exactly one stale message in the blob: the target of a delete lives in
+                # the rows but not in that stale map, the graph walk found nothing,
+                # and every delete on such a chat returned 200 while deleting nothing.
+                # Rows win when they exist. 2026-12-12.
+                # Pass the transaction's session: the no-db form opens a SECOND
+                # connection, which deadlocks against the write transaction this
+                # method already holds (delete hung the UI and rolled back, leaving
+                # the message in place). 2026-12-11.
+                row_map = await ChatMessages.get_messages_map_by_chat_id(id, db=session)
+                if row_map:
+                    history = {'messages': row_map, 'currentId': chat_item.current_message_id}
+                else:
+                    history = chat.get('history') or {}
                 parent_id = ((history.get('messages') or {}).get(message_id) or {}).get('parentId')
                 deleted_ids = self.delete_message_from_history(history, message_id)
                 await ChatMessages.delete_message_ids_by_chat_id(id, deleted_ids, db=session)
@@ -1621,6 +1627,16 @@ class ChatTable:
 
             return updated_chat
         except Exception:
+            # The swallow-everything return None is why delete failures surfaced as a bare
+            # 401 with no server-side trace and a rolled-back transaction. Log it to a
+            # dedicated file (stderr redirection is not guaranteed); the router still gets
+            # its falsy, but the reason is now on disk. 2026-12-12.
+            import traceback as _tb
+            try:
+                with open('/tmp/owv-delete-err.log', 'a') as _f:
+                    _f.write(_tb.format_exc() + '\n')
+            except OSError:
+                pass
             return None
 
     async def add_message_status_to_chat_by_id_and_message_id(
