@@ -897,6 +897,11 @@
 		<div class="flex-auto w-0 pl-1 relative">
 			{#if !compactPreview}
 				<Name>
+					<img
+						src={`${WEBUI_BASE_URL}/static/favicon.png`}
+						alt=""
+						class="size-5 rounded-md object-cover mr-1.5 inline-block align-middle"
+					/>
 					<Tooltip content={localizedModelName} placement="top-start">
 						<span id="response-message-model-name" class="line-clamp-1 text-black dark:text-white">
 							{localizedModelName}
@@ -910,7 +915,7 @@
 			{/if}
 
 			<div>
-				<div class="chat-{message.role} w-full min-w-full">
+				<div class="chat-{message.role} w-full min-w-full rounded-3xl bg-gray-100 dark:bg-gray-800 px-3 py-2">
 					<div>
 						{#if model?.info?.meta?.capabilities?.status_updates ?? true}
 							<StatusHistory statusHistory={message?.statusHistory} />
