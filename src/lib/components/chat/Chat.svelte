@@ -4882,6 +4882,19 @@
 		eventTarget.dispatchEvent(new CustomEvent('voice:cancel_animation'));
 		cancelBrowserInteractions();
 		if (bridge?.connected && responseMessage) responseMessage.bridgeStopping = true;
+
+		// Abort FIRST (2026-12-12): this abort is the only thing that reaches the engine
+		// (browser fetch dies -> OWV closes the engine stream -> strata cancels the tool loop).
+		// It used to run after the awaited stopTasksByChatId round trip, so while an active
+		// turn's flushes held the DB write lock that await stalled, the abort never fired, and
+		// repeated presses piled stalled awaits on top: the engine never saw a stop request.
+		// Cancel first, clean up after.
+		if (generating) {
+			generating = false;
+			generationController?.abort();
+			generationController = null;
+		}
+
 		const hasTaskIds = (taskIds?.length ?? 0) > 0;
 		const hasPendingAssistantResponse =
 			!!$chatId &&
@@ -4915,12 +4928,6 @@
 			if (shouldAutoScrollResponse()) {
 				scrollToBottom();
 			}
-		}
-
-		if (generating) {
-			generating = false;
-			generationController?.abort();
-			generationController = null;
 		}
 
 		if (processQueue) {
