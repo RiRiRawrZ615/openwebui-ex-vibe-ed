@@ -4871,10 +4871,31 @@
 		exFailureState.set(id, { count, lastAt: now, timer });
 	};
 
+	// Chat switched mid-generation: the outgoing stream must not keep writing into the
+	// incoming chat's history. Abort it and drop every armed auto-continue timer for the
+	// chat we are leaving. 2026-12-12.
+	let exPrevChatId = $chatId;
+	$: if (exPrevChatId && $chatId && exPrevChatId !== $chatId) {
+		if (generating) {
+			generating = false;
+			generationController?.abort();
+			generationController = null;
+		}
+		for (const [failedId, failedMsg] of Object.entries(history?.messages ?? {})) {
+			if (failedMsg?.error) clearFailureState(failedId);
+		}
+		exPrevChatId = $chatId;
+	}
+
 	const stopResponse = async (processQueue = true, messageId = history.currentId) => {
 		// A manual stop clears any queued auto-continue. Without this, pressing stop would be
 		// undone a second later by a retry the user never asked for, which is the worst
-		// possible behaviour for a stop button.
+		// possible behaviour for a stop button. Clear EVERY failed message of this chat,
+		// not just the current one: one armed timer left behind resurrects the turn
+		// seconds later and the button reads as broken. 2026-12-12.
+		for (const [failedId, failedMsg] of Object.entries(history?.messages ?? {})) {
+			if (failedMsg?.error) clearFailureState(failedId);
+		}
 		if (messageId) clearFailureState(messageId);
 		const responseMessage = messageId ? history.messages[messageId] : null;
 		if (responseMessage && (responseMessage.user_id ?? chat?.user_id ?? $user?.id) !== $user?.id)
@@ -5010,6 +5031,15 @@
 	const continueResponse = async (message) => {
 		console.log('continueResponse');
 		const _chatId = JSON.parse(JSON.stringify($chatId));
+
+		// The message must belong to the chat currently loaded. Switching chats and
+		// pressing continue on a lingering button would otherwise splice one chat's
+		// turn into another's history: the 2026-12-11 "switched chats, pressed play,
+		// UI froze at 2fps" incident. 2026-12-12.
+		if (!history.messages[message.id]) {
+			toast.error('That message belongs to a different chat. Open it before continuing.');
+			return;
+		}
 
 		// Drop the failure banner before the request goes out. The user pressed Continue, so the
 		// turn is being retried and the old error no longer describes anything on screen.
