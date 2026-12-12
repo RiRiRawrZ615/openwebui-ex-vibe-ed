@@ -1646,15 +1646,90 @@ async def generate_chat_completion(
         else:
             request_url = f'{url}/chat/completions'
     requested_model = payload.get('model')
-    # For Chat Completions, strip image parts from multimodal tool messages
-    # (Chat Completions doesn't support images in tool content).
+    # EX dup-probe IN: layer-boundary diagnostic for the user-message duplication bug
+    # (2026-12-12). Logs what the pipeline hands the provider layer on EVERY engine
+    # call. If the user-role count grows across one agentic turn, the duplication
+    # arrives from upstream (frontend re-POST or middleware); if it stays clean while
+    # the model still sees copies, the engine's conversation cache re-inserts them.
+    try:
+        _dp_msgs = payload.get('messages') or []
+        _dp_users = [m for m in _dp_msgs if m.get('role') == 'user']
+        log.info(
+            'EX dup-probe IN: msgs=%d user=%d ulens=%s',
+            len(_dp_msgs),
+            len(_dp_users),
+            [len(str(m.get('content') or '')) for m in _dp_users[:10]],
+        )
+    except Exception:
+        pass
+    # Images in tool content (2026-12-12, found via RiRi's native-vision test): the OpenAI
+    # chat-completions spec carries no images in tool content, but the strata server ENCODES
+    # them there (proven by wire tests: image_url parts in a tool message and input_image
+    # parts in function_call_output.output both encode and are perceived). The old blanket
+    # strip was right for OpenAI and blind for strata: it deleted every tool image AFTER the
+    # middleware shim had verified the parts rode (stash=1 missing=0), so tool-result images
+    # never reached the encoder. Now:
+    #   - strata target: tool content stays intact (native path, single delivery);
+    #   - any other connection: strip as before, then immediately re-ride the stripped
+    #     images as user-role image_url parts (the proven fallback: the strip only touches
+    #     role=='tool', so user-role parts survive; deduped against user-role parts already
+    #     present, e.g. the middleware shim's).
+    _is_strata_target = url.rstrip('/') == STRATA_BASE_URL.rstrip('/')
     if not is_responses and 'messages' in payload:
+        _stripped_images = []
         for message in payload['messages']:
             if message.get('role') == 'tool' and isinstance(message.get('content'), list):
-                message['content'] = ''.join(
-                    part.get('text', '') for part in message['content'] if part.get('type') in ('input_text', 'text')
-                )
+                if _is_strata_target:
+                    continue
+                _kept = []
+                for part in message['content']:
+                    if isinstance(part, dict) and part.get('type') in ('image_url', 'input_image'):
+                        _u = part.get('image_url')
+                        _u = _u.get('url') if isinstance(_u, dict) else _u
+                        if _u:
+                            _stripped_images.append(_u)
+                        continue
+                    _kept.append(
+                        part.get('text', '')
+                        if isinstance(part, dict) and part.get('type') in ('input_text', 'text')
+                        else ''
+                    )
+                message['content'] = ''.join(_kept)
+        if _stripped_images:
+            _present = set()
+            for message in payload['messages']:
+                if message.get('role') != 'tool' and isinstance(message.get('content'), list):
+                    for part in message['content']:
+                        if isinstance(part, dict) and part.get('type') == 'image_url':
+                            _pu = part.get('image_url')
+                            _present.add(_pu.get('url') if isinstance(_pu, dict) else _pu)
+            _ride = [u for u in dict.fromkeys(_stripped_images) if u not in _present]
+            if _ride:
+                payload['messages'] = list(payload['messages']) + [
+                    {
+                        'role': 'user',
+                        'content': [
+                            {
+                                'type': 'text',
+                                'text': '[Image(s) returned by a tool in this turn. Read them with vision and answer from them.]',
+                            },
+                            *[{'type': 'image_url', 'image_url': {'url': u}} for u in _ride],
+                        ],
+                    }
+                ]
 
+    # EX dup-probe OUT: the exact message list handed to the engine, after shaping.
+    try:
+        _dp_msgs = payload.get('messages') or []
+        _dp_users = [m for m in _dp_msgs if m.get('role') == 'user']
+        log.info(
+            'EX dup-probe OUT: msgs=%d user=%d ulens=%s',
+            len(_dp_msgs),
+            len(_dp_users),
+            [len(str(m.get('content') or '')) for m in _dp_users[:10]],
+        )
+    except Exception:
+        pass
     is_streaming_request = bool(payload.get('stream', False))
     if not is_streaming_request:
         payload.pop('stream_options', None)

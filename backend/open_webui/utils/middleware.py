@@ -923,13 +923,17 @@ def _ex_sidecar_describe(data_uri: str) -> Optional[str]:
         body = json.dumps(
             {
                 'model': os.path.basename(_EX_VISION_ENV['model']),
-                # 1200 was consumed entirely by reasoning_content on real photos,
-                # leaving content empty: the blind-image bug of 2026-12-11 22:22.
-                # 4096 fixed that but let the reasoning run long: on the CPU sidecar
-                # under strata core pressure a 4096-token turn took 88-106 seconds and
-                # returned 12-14K chars of reasoning into the tool result, which is the
-                # seizure plus the context bomb. 640 bounds both. 2026-12-12.
-                'max_tokens': 640,
+                # Budget history: 1200 was consumed entirely by reasoning_content
+                # on real photos, leaving content empty: the blind-image bug of
+                # 2026-12-11 22:22. 4096 fixed that but let the reasoning run
+                # long: on the CPU sidecar under strata core pressure a
+                # 4096-token turn took 88-106 seconds and returned 12-14K chars
+                # of reasoning into the tool result (the seizure plus the
+                # context bomb). 640 bounded both but starved detail.
+                # 2048 (RiRi, 2026-12-12) with the neutral literal prompt below
+                # keeps reasoning short in practice; EX_VISION_MAX_TOKENS
+                # overrides without a code change.
+                'max_tokens': int(os.environ.get('EX_VISION_MAX_TOKENS', '2048')),
                 'temperature': 0,
                 'messages': [
                     {
@@ -938,10 +942,15 @@ def _ex_sidecar_describe(data_uri: str) -> Optional[str]:
                             {
                                 'type': 'text',
                                 'text': (
-                                    'Describe this image literally and completely. Quote all '
-                                    'visible text exactly. Note UI state (loading spinners, '
-                                    'error banners, progress). Do not speculate beyond what is '
-                                    'visible.'
+                                    'Describe exactly what is visible in this image and '
+                                    'nothing else: physical objects, colors, shapes, '
+                                    'positions, and any visible text or labels quoted '
+                                    'exactly. For hardware or electronics, note visible '
+                                    'components, chips, connectors, cables, and silkscreen '
+                                    'markings. Do not invent interface elements such as '
+                                    'loading spinners, error banners, or progress bars '
+                                    'unless they are actually visible. No speculation, '
+                                    'interpretation, or explanation.'
                                 ),
                             },
                             {'type': 'image_url', 'image_url': {'url': payload_uri}},
@@ -973,8 +982,12 @@ def _ex_sidecar_describe(data_uri: str) -> Optional[str]:
                 )
         # Bound what rides into the chat: a 12-14K char description pushed the
         # pi chat into repeated compaction churn (context death repeating).
-        if len(text) > 1200:
-            text = text[:1200] + '...[sidecar description capped at 1200 chars]'
+        # 2026-12-12: raised 1200 -> 4096 (RiRi); the neutral prompt keeps real
+        # outputs short, this is only the safety net. EX_VISION_CHAR_CAP
+        # overrides without a code change.
+        _cap = int(os.environ.get('EX_VISION_CHAR_CAP', '4096'))
+        if len(text) > _cap:
+            text = text[:_cap] + f'...[sidecar description capped at {_cap} chars]'
         return text or None
     except Exception as error:
         log.warning('EX vision: sidecar describe failed: %r', error)
@@ -1135,25 +1148,11 @@ async def process_tool_result(
             ) + [tool_result]
         except Exception:
             pass
-        # Sidecar-as-native: the local CPU vision model describes the image and
-        # the text rides in the tool result, so vision does not depend on the
-        # native image_url path. Native parts and the stash above stay in place
-        # as belt-and-suspenders. 2026-12-11.
-        _vision_t0 = time.time()
-        _vision_desc = await asyncio.to_thread(_ex_sidecar_describe, tool_result)
-        if _vision_desc:
-            _vision_ms = int((time.time() - _vision_t0) * 1000)
-            tool_result = (
-                f'{tool_function_name}: Image file read successfully.\n'
-                f'[vision sidecar, {_vision_ms} ms]: {_vision_desc}'
-            )
-            log.info('EX vision: sidecar described image in %d ms (%d chars)', _vision_ms, len(_vision_desc))
-        else:
-            tool_result = (
-                f'{tool_function_name}: Image file read successfully. '
-                '(sidecar unavailable: native image path only)'
-            )
-            log.warning('EX vision: sidecar unavailable, image left to native path only')
+        # Native-only vision (2026-12-12, RiRi): the Qwen3.5-0.8B VL sidecar is
+        # no longer consulted. The pixels ride the native mmproj path: stashed
+        # above, carried by the stock converter, with the send-site shim as the
+        # regression net. _ex_sidecar_describe stays defined for re-enable.
+        tool_result = f'{tool_function_name}: Image file read successfully.'
 
     if isinstance(tool_result, list):
         if tool_type == 'mcp':  # MCP
