@@ -6542,6 +6542,22 @@ async def streaming_chat_response_handler(response, ctx):
                     await save_current_response_stream()
                     # Channels publish whole messages; Continue can merge into the preceding item.
                     snapshot = continuing or (metadata.get('chat_id') or '').startswith('channel:')
+                    # A full-array emit at flush rate drowns the browser the moment the
+                    # reasoning block grows: every flush re-sends megabytes and the client
+                    # parses and re-renders them between engine tokens (the 2026-12-11
+                    # night freeze: ~2 tok/s then give-up, right after thinking started,
+                    # right after Continue put the turn on this path). Snapshot emits are
+                    # throttled to 1 Hz; a fully-completed output bypasses the throttle so
+                    # the turn's final state always lands. 2026-12-12.
+                    if snapshot:
+                        _snap_out = full_output()
+                        _snap_final = bool(_snap_out) and all(
+                            item.get('status') in (None, 'completed') for item in _snap_out
+                        )
+                        _snap_now = time.time()
+                        if not _snap_final and _snap_now - getattr(emit_output, '_last', 0.0) < 1.0:
+                            return
+                        emit_output._last = _snap_now
                     frontend_output = []
                     for item in full_output() if snapshot else full_output()[output_start:]:
                         if item.get('type') == 'function_call_output':
