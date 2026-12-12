@@ -1104,7 +1104,7 @@ ENABLE_IMAGE_CONTENT_TYPE_EXTENSION_FALLBACK = (
 # Lower it (e.g. 50) if burstier arrivals ever look chunky on a fast box.
 # 100ms let the client take ~10 full-work events a second on huge chats; 500ms
 # keeps reasoning visibly live while bounding per-second client work. 2026-12-12.
-CHAT_RESPONSE_STREAM_FLUSH_INTERVAL_MS = os.getenv('CHAT_RESPONSE_STREAM_FLUSH_INTERVAL_MS', '500')
+CHAT_RESPONSE_STREAM_FLUSH_INTERVAL_MS = os.getenv('CHAT_RESPONSE_STREAM_FLUSH_INTERVAL_MS', '200')
 try:
     CHAT_RESPONSE_STREAM_FLUSH_INTERVAL_MS = max(0, int(CHAT_RESPONSE_STREAM_FLUSH_INTERVAL_MS))
 except (TypeError, ValueError):
@@ -1113,7 +1113,7 @@ except (TypeError, ValueError):
 # 1 made the chunk condition fire on every token, which bypassed the time cap
 # entirely (the cap lives in an elif) and set the event rate to the decode rate.
 # 16 tokens or the time cap, whichever first. 2026-12-12.
-CHAT_RESPONSE_STREAM_DELTA_CHUNK_SIZE = os.getenv('CHAT_RESPONSE_STREAM_DELTA_CHUNK_SIZE', '16')
+CHAT_RESPONSE_STREAM_DELTA_CHUNK_SIZE = os.getenv('CHAT_RESPONSE_STREAM_DELTA_CHUNK_SIZE', '6')
 
 if CHAT_RESPONSE_STREAM_DELTA_CHUNK_SIZE == '':
     CHAT_RESPONSE_STREAM_DELTA_CHUNK_SIZE = 1

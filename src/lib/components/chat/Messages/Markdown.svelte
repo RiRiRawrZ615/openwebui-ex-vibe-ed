@@ -75,6 +75,8 @@
 	let pendingUpdate = null;
 	let lastContent = '';
 	let lastParsedContent = '';
+	let deferredLexPending = false;
+	let lastProcessed = ''
 	// Tokens proven complete up to lastSpliceBoundary, and where that cut is.
 	let stableTokens = [];
 	let lastSpliceBoundary = 0;
@@ -111,10 +113,23 @@
 			lastSpliceBoundary > 0 &&
 			lastSpliceBoundary <= lastParsedContent.length;
 
+		lastProcessed = processed;
 		if (canSplice) {
 			const tail = processed.slice(lastSpliceBoundary);
 			const tailTokens = marked.lexer(tail);
 			tokens = [...stableTokens, ...tailTokens];
+		} else if (!done && lastParsedContent.length > 0) {
+			// Streaming and the prefix check failed: a full lex this tick would stall
+			// the stream and then burst (the catch-up feel). Keep the last good render
+			// for this tick and schedule ONE coalesced full lex shortly after. 2026-12-12.
+			if (!deferredLexPending) {
+				deferredLexPending = true;
+				setTimeout(() => {
+					deferredLexPending = false;
+					if (lastProcessed) updateHandler(lastProcessed);
+				}, 400);
+			}
+			return;
 		} else {
 			tokens = marked.lexer(processed);
 		}

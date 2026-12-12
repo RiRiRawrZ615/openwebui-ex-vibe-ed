@@ -6564,7 +6564,7 @@ async def streaming_chat_response_handler(response, ctx):
                             item.get('status') in (None, 'completed') for item in _snap_out
                         )
                         _snap_now = time.time()
-                        if not _snap_final and _snap_now - getattr(emit_output, '_last', 0.0) < 1.0:
+                        if not _snap_final and _snap_now - getattr(emit_output, '_last', 0.0) < 0.4:
                             return
                         emit_output._last = _snap_now
                     frontend_output = []
