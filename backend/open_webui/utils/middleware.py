@@ -906,9 +906,10 @@ def _ex_sidecar_describe(data_uri: str) -> Optional[str]:
 
             raw = base64.b64decode(data_uri.split(',', 1)[1])
             img = Image.open(io.BytesIO(raw))
-            if max(img.size) > 1024:
+            if max(img.size) > 768:
                 img = img.copy()
-                img.thumbnail((1024, 1024))
+                # 768px keeps the CPU reader's prompt eval short; 1024 fed the seizure. 2026-12-12.
+                img.thumbnail((768, 768))
                 buf = io.BytesIO()
                 is_jpeg = data_uri.startswith('data:image/jpeg')
                 img.save(buf, format='JPEG' if is_jpeg else 'PNG', quality=85)
@@ -923,8 +924,11 @@ def _ex_sidecar_describe(data_uri: str) -> Optional[str]:
                 'model': os.path.basename(_EX_VISION_ENV['model']),
                 # 1200 was consumed entirely by reasoning_content on real photos,
                 # leaving content empty: the blind-image bug of 2026-12-11 22:22.
-                # 4096 fits reasoning plus an answer inside the 8192 ctx. 2026-12-12.
-                'max_tokens': 4096,
+                # 4096 fixed that but let the reasoning run long: on the CPU sidecar
+                # under strata core pressure a 4096-token turn took 88-106 seconds and
+                # returned 12-14K chars of reasoning into the tool result, which is the
+                # seizure plus the context bomb. 640 bounds both. 2026-12-12.
+                'max_tokens': 640,
                 'temperature': 0,
                 'messages': [
                     {
@@ -966,6 +970,10 @@ def _ex_sidecar_describe(data_uri: str) -> Optional[str]:
                     'EX vision: sidecar returned reasoning-only description (%d chars)',
                     len(text),
                 )
+        # Bound what rides into the chat: a 12-14K char description pushed the
+        # pi chat into repeated compaction churn (context death repeating).
+        if len(text) > 1200:
+            text = text[:1200] + '...[sidecar description capped at 1200 chars]'
         return text or None
     except Exception as error:
         log.warning('EX vision: sidecar describe failed: %r', error)
