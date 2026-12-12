@@ -815,16 +815,25 @@ _EX_VISION_ENV = {
 }
 
 
-def _ex_sidecar_alive(timeout: float = 1.5) -> bool:
+def _ex_sidecar_alive(timeout: float = 4.0, attempts: int = 3, gap: float = 0.7) -> bool:
+    """Probe the sidecar. A single 1.5s probe condemned a healthy-but-busy CPU
+    sidecar once (strata prefill shares the cores), and one miss sent the image
+    down the native path that cannot see pixels at all: the 2026-12-11 22:22
+    blind image in the raspberry pi chat. Probe a few times with a longer leash;
+    the caller additionally polls before it gives up. 2026-12-12."""
+    import time as _time
     import urllib.request
 
-    try:
-        with urllib.request.urlopen(
-            f'http://127.0.0.1:{_EX_VISION_ENV["port"]}/v1/models', timeout=timeout
-        ):
-            return True
-    except Exception:
-        return False
+    for i in range(attempts):
+        try:
+            with urllib.request.urlopen(
+                f'http://127.0.0.1:{_EX_VISION_ENV["port"]}/v1/models', timeout=timeout
+            ):
+                return True
+        except Exception:
+            if i < attempts - 1:
+                _time.sleep(gap)
+    return False
 
 
 def _ex_sidecar_spawn(wait_s: int = 90) -> bool:
@@ -879,8 +888,18 @@ def _ex_sidecar_describe(data_uri: str) -> Optional[str]:
 
     try:
         if not _ex_sidecar_alive():
-            if not _ex_sidecar_spawn():
-                return None
+            # One probe miss is not death: the sidecar may be mid-inference on
+            # shared cores. Poll briefly before spawning, because a second copy
+            # would fail to bind the busy port anyway. 2026-12-12.
+            import time as _time
+
+            _deadline = _time.time() + 20
+            while not _ex_sidecar_alive(timeout=2.0) and _time.time() < _deadline:
+                _time.sleep(1.5)
+            if not _ex_sidecar_alive() and not _ex_sidecar_spawn():
+                # Raised, not returned: the except below logs the reason, so the
+                # next failure is one log line instead of a silent blind image.
+                raise RuntimeError('sidecar probe, poll and spawn all failed')
         payload_uri = data_uri
         try:
             from PIL import Image
@@ -902,7 +921,10 @@ def _ex_sidecar_describe(data_uri: str) -> Optional[str]:
         body = json.dumps(
             {
                 'model': os.path.basename(_EX_VISION_ENV['model']),
-                'max_tokens': 1200,
+                # 1200 was consumed entirely by reasoning_content on real photos,
+                # leaving content empty: the blind-image bug of 2026-12-11 22:22.
+                # 4096 fits reasoning plus an answer inside the 8192 ctx. 2026-12-12.
+                'max_tokens': 4096,
                 'temperature': 0,
                 'messages': [
                     {
@@ -932,6 +954,18 @@ def _ex_sidecar_describe(data_uri: str) -> Optional[str]:
             out = json.loads(resp.read().decode())
         msg = (out.get('choices') or [{}])[0].get('message') or {}
         text = (msg.get('content') or '').strip()
+        if not text:
+            # Reasoning vision models can spend the whole budget on
+            # reasoning_content and finish with empty content (finish_reason
+            # length). The reasoning describes the image just as literally as
+            # the answer would, so fall back to it instead of declaring the
+            # sidecar dead and going blind on the native path. 2026-12-12.
+            text = (msg.get('reasoning_content') or '').strip()
+            if text:
+                log.info(
+                    'EX vision: sidecar returned reasoning-only description (%d chars)',
+                    len(text),
+                )
         return text or None
     except Exception as error:
         log.warning('EX vision: sidecar describe failed: %r', error)
