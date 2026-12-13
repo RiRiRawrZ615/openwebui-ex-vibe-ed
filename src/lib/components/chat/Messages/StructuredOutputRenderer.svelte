@@ -146,16 +146,12 @@
 	{:else if displayItem.type === 'image'}
 		<Image src={displayItem.src} alt={$i18n.t('Generated Image')} />
 	{:else if displayItem.type === 'reasoning'}
-		<!-- Thinking, in the flow. Collapsed by default; the header shows the duration.
-		     growUp: the expanded thought floats above its header with a fixed bottom edge, so
-		     streaming content grows upward instead of shoving the chips below down (RiRi,
-		     2026-12-13). -->
+		<!-- Thinking, in the flow. Collapsed by default; the header shows the duration. -->
 		<Collapsible
 			id={`${id}-${displayItem.id}`}
 			title={displayItem.token.summary}
 			attributes={displayItem.token.attributes}
 			messageDone={done}
-			growUp={true}
 			bind:open={openStates[`reason-${messageId}-${displayItem.id}`]}
 			className="mb-1.5"
 			buttonClassName="w-fit py-0.5 text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition"
@@ -219,8 +215,6 @@
 		title={`Thoughts (${displayItem.tokens.length})`}
 		attributes={null}
 		messageDone={done}
-		growUp={true}
-		active={!done && displayItem.tokens.some((t) => t?.attributes?.done === 'false')}
 		bind:open={openStates[`group-${messageId}-${displayItem.id}`]}
 		className="mb-1.5"
 		buttonClassName="w-fit py-0.5 text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition"

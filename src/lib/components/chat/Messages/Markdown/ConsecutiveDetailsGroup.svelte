@@ -3,7 +3,8 @@
 	import { getContext } from 'svelte';
 	import type { Writable } from 'svelte/store';
 	import type { i18n as i18nType } from 'i18next';
-	import { fade } from 'svelte/transition';
+	import { slide } from 'svelte/transition';
+	import { quintOut } from 'svelte/easing';
 
 	import ChevronUp from '$lib/components/icons/ChevronUp.svelte';
 	import ChevronDown from '$lib/components/icons/ChevronDown.svelte';
@@ -47,30 +48,6 @@
 	export let resolvable = false;
 	export let resolvingCallId = '';
 	export let onResolve: (callId: string, approved: boolean) => void = () => {};
-
-	// Keeps a scrollable panel pinned to its bottom edge while content streams in, unless the
-	// reader has scrolled up to look at older content (RiRi, 2026-12-13: 'grow the box bottom
-	// up'). New lines appear at the fixed bottom; older lines ride upward out of view.
-	function stickToBottom(node: HTMLElement) {
-		let userScrolledUp = false;
-		const onScroll = () => {
-			const gap = node.scrollHeight - node.scrollTop - node.clientHeight;
-			userScrolledUp = gap > 48;
-		};
-		const stick = () => {
-			if (!userScrolledUp) node.scrollTop = node.scrollHeight;
-		};
-		node.addEventListener('scroll', onScroll, { passive: true });
-		const mo = new MutationObserver(stick);
-		mo.observe(node, { childList: true, subtree: true, characterData: true });
-		stick();
-		return {
-			destroy() {
-				mo.disconnect();
-				node.removeEventListener('scroll', onScroll);
-			}
-		};
-	}
 
 	// MANUAL EXPANSION STICKS.
 	//
@@ -251,7 +228,7 @@
      rounded container whose header carries the summary and a chevron on the far right, and
      whose body holds the individual calls. Collapsed by default, because the transcript the
      user reads is the prose; the transcript of how it was produced is reference material. -->
-<div {id} class="relative my-2 w-full min-w-0 rounded-2xl bg-white dark:bg-gray-900">
+<div {id} class="my-2 w-full min-w-0 rounded-2xl bg-white dark:bg-gray-900">
 	<div class="flex w-full min-w-0 items-center gap-2 px-3.5 py-2">
 		<div
 			role="button"
@@ -387,15 +364,9 @@
 	{/if}
 
 	{#if open}
-		<!-- Floating panel, bottom edge anchored just above this card so the chips underneath
-		     never move: as tokens stream in the panel grows UPWARD instead of pushing them down
-		     (RiRi, 2026-12-13). Fade only; the old height slide re-laid out everything below on
-		     every frame. -->
 		<div
-			use:stickToBottom
-			in:fade={{ duration: 120 }}
-			out:fade={{ duration: 80 }}
-			class="absolute bottom-full left-0 right-0 z-20 mb-1 max-h-[40vh] overflow-y-auto overflow-x-hidden rounded-2xl border border-gray-200/80 dark:border-gray-800 bg-white dark:bg-gray-900 px-3.5 py-2 shadow-lg space-y-0.5"
+			class="max-h-[40vh] overflow-y-auto overflow-x-hidden px-3.5 pb-3 space-y-0.5"
+			transition:slide={{ duration: 300, easing: quintOut, axis: 'y' }}
 		>
 			{#if absorbed.length > 0}
 				<!-- Narration that sat between the calls in this run, shown in the order it was
