@@ -12,7 +12,7 @@ from open_webui.models.skill_history import SkillHistories, SkillHistory
 from open_webui.models.users import User, UserModel, UserResponse, Users
 from open_webui.utils.misc import json_text_variants
 from open_webui.utils.skill_files import SkillFile, SkillFileOperation, apply_operations, validate_files
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import JSON, BigInteger, Boolean, Column, String, Text, cast, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,6 +50,15 @@ class SkillModel(BaseModel):
     description: Optional[str] = None
     content: str
     data: dict
+
+    @field_validator("data", mode="before")
+    @classmethod
+    def _coerce_data(cls, v):
+        # The DB column is nullable (rows that predate the column carry NULL)
+        # while this model declares data a required dict. Without coercion one
+        # bad row fails validation for the whole skills list endpoint (the
+        # '1 validation error for SkillModel data' toast, Vik's machine 12-14).
+        return {} if v is None else v
     version_id: str | None = None
     meta: SkillMeta
     is_active: bool = True
