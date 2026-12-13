@@ -10,6 +10,7 @@
 	import { toast } from 'svelte-sonner';
 
 	import { getContext, setContext, onDestroy, onMount, tick } from 'svelte';
+	import { createStreamSmoother } from '$lib/utils/streamSmoother';
 	import { fade } from 'svelte/transition';
 	const i18n: Writable<i18nType> = getContext('i18n');
 
@@ -1652,7 +1653,28 @@
 				} else if (type === 'chat:message:delta' || type === 'message') {
 					// Stop authority: a finished message never grows; late deltas are dropped.
 					if (message.done) return;
-					message.content += data.content;
+					// Smoothed streaming: chunks land in a per-message smoother that releases
+					// steady, bounded increments per frame (streamSmoother.ts). The pump is
+					// synchronous here so this handler's trailing history reassignment persists
+					// whatever was released; the onFlush callback covers pumps from the interval
+					// (watchdog / tail drain) by writing through history directly.
+					const smoother = ensureStreamSmoother(message.id, (chunk) => {
+						const cur = history.messages[message.id];
+						if (!cur) return;
+						cur.content = (cur.content ?? '') + chunk;
+						history.messages[message.id] = cur;
+						history = history;
+						autoScrollToBottom();
+					});
+					if (smoother) {
+						smoother.push(data.content, performance.now());
+						smoother.pump(performance.now());
+						// Keep the handler's local copy in sync so its trailing reassignment
+						// cannot clobber what the smoother flushed.
+						message.content = history.messages[message.id]?.content ?? message.content;
+					} else {
+						message.content += data.content;
+					}
 					// FOLLOW THE STREAMED TEXT.
 					//
 					// This is the delta handler, and it never scrolled. autoScrollToBottom is wired to
@@ -3619,6 +3641,44 @@
 		});
 	};
 
+	// Stream smoothing infrastructure (see streamSmoother.ts). One smoother per streaming
+	// message, driven by a single interval that also acts as the watchdog: it pumps every
+	// live smoother and drops ones that are done and fully drained. localStorage
+	// owvNoSmoothing=1 disables smoothing entirely (direct append), the kill switch.
+	const streamSmoothers = new Map<string, ReturnType<typeof createStreamSmoother>>();
+	let streamPumpTimer: ReturnType<typeof setInterval> | null = null;
+	const ensureStreamSmoother = (messageId: string, onFlush: (chunk: string) => void) => {
+		const existing = streamSmoothers.get(messageId);
+		if (existing) return existing;
+		if (typeof localStorage !== 'undefined' && localStorage.getItem('owvNoSmoothing') === '1') {
+			return null;
+		}
+		const smoother = createStreamSmoother(onFlush);
+		streamSmoothers.set(messageId, smoother);
+		if (!streamPumpTimer) {
+			streamPumpTimer = setInterval(() => {
+				const now = performance.now();
+				for (const [id, sm] of [...streamSmoothers]) {
+					try {
+						sm.pump(now);
+					} catch {
+						sm.flush(now);
+					}
+					const snap = sm.snapshot();
+					if (snap.done && snap.pendingChars === 0) streamSmoothers.delete(id);
+				}
+			}, 50);
+		}
+		return smoother;
+	};
+	onDestroy(() => {
+		if (streamPumpTimer) {
+			clearInterval(streamPumpTimer);
+			streamPumpTimer = null;
+		}
+		streamSmoothers.clear();
+	});
+
 	const chatCompletionEventHandler = async (data, message, chatId, shared = false) => {
 		// Stop authority: see responseCompletionEventHandler. A done message is final;
 		// late events for it are dropped instead of extending it.
@@ -3696,6 +3756,8 @@
 
 		if (done) {
 			message.done = true;
+			const doneSmoother = streamSmoothers.get(message.id);
+			if (doneSmoother) doneSmoother.markDone(performance.now());
 			if ($contextCompactions[message.id] === 'in_progress') clearContextCompaction(message.id);
 			if (shared) return;
 			if (message.error) {
