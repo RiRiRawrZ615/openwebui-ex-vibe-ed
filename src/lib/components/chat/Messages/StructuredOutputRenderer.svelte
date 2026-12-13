@@ -215,6 +215,7 @@
 		title={`Thoughts (${displayItem.tokens.length})`}
 		attributes={null}
 		messageDone={done}
+		active={!done && displayItem.tokens.some((t) => t?.attributes?.done === 'false')}
 		bind:open={openStates[`group-${messageId}-${displayItem.id}`]}
 		className="mb-1.5"
 		buttonClassName="w-fit py-0.5 text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition"

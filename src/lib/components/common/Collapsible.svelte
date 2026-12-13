@@ -37,6 +37,10 @@
 	export let disabled = false;
 	export let messageDone = false;
 	export let hide = false;
+	// Shows the spinner + shimmer while the thing inside is active, independent of the legacy
+	// attributes.done sentinel. Used by the 'Thoughts (N)' group header, which passes no
+	// attributes and so could never spin before (RiRi, 2026-12-13).
+	export let active = false;
 
 	export let onChange: Function = () => {};
 
@@ -62,14 +66,13 @@
 			on:click={toggleOpen}
 		>
 			<div
-				class=" w-full flex items-center justify-between gap-2 {attributes?.done &&
-				attributes?.done !== 'true' &&
-				!messageDone
+				class=" w-full flex items-center justify-between gap-2 {active ||
+				(attributes?.done && attributes?.done !== 'true' && !messageDone)
 					? 'shimmer'
 					: ''}
 			"
 			>
-				{#if attributes?.done && attributes?.done !== 'true' && !messageDone}
+				{#if active || (attributes?.done && attributes?.done !== 'true' && !messageDone)}
 					<div>
 						<Spinner className="size-4" />
 					</div>
