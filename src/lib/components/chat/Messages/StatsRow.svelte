@@ -48,7 +48,7 @@ leading tilde. Once the provider sends its usage block they are replaced with re
 	>
 		{#each chips as chip (chip.label)}
 			<span
-				class="inline-flex items-center gap-1 rounded-md bg-gray-100/50 px-1.5 py-1 text-gray-500 dark:bg-white/[0.03] dark:text-gray-400"
+				class="inline-flex items-center gap-1 rounded-md bg-white px-1.5 py-1 text-gray-500 dark:bg-gray-900 dark:text-gray-400"
 				title={chip.title}
 			>
 				<span class="text-gray-400 dark:text-gray-500">{chip.label}</span>
@@ -59,7 +59,7 @@ leading tilde. Once the provider sends its usage block they are replaced with re
 		{#if approximate && (windowInfo?.fill ?? windowTokens)}
 			{@const info = windowInfo ?? { fill: windowTokens ?? null, source: 'estimate', window: null }}
 			<span
-				class="inline-flex items-center gap-1 rounded-md bg-gray-100/50 px-1.5 py-1 text-gray-500 dark:bg-white/[0.03] dark:text-gray-400"
+				class="inline-flex items-center gap-1 rounded-md bg-white px-1.5 py-1 text-gray-500 dark:bg-gray-900 dark:text-gray-400"
 				title={info.source === 'estimate'
 					? 'Estimated size of the message list sent to the model. Excludes the system prompt and tool schemas.'
 					: `Window fill, source ${info.source}. Against the engine's configured window when known`}
