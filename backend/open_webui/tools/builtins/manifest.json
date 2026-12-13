@@ -62,6 +62,22 @@
     ],
     "missing": [],
     "name": "Fleet Ops",
+    "public_names": {
+      "adb": "adb",
+      "check": "check",
+      "fleet": "fleet",
+      "ingest": "ingest",
+      "password": "password",
+      "probe": "probe",
+      "run_ssh": "run_ssh",
+      "rustdesk": "rustdesk",
+      "scan": "scan",
+      "session_open": "session_open",
+      "session_read": "session_read",
+      "session_send": "session_send",
+      "sessions": "sessions",
+      "vault": "vault"
+    },
     "source": "fleet_ops.py",
     "specs": [
       "adb",
@@ -93,6 +109,15 @@
     ],
     "missing": [],
     "name": "Fleet SSH + RustDesk",
+    "public_names": {
+      "check": "ssh_check",
+      "fleet": "ssh_fleet",
+      "pull": "ssh_pull",
+      "push": "ssh_push",
+      "run_ssh": "ssh_run",
+      "run_sudo": "run_sudo",
+      "rustdesk": "ssh_rustdesk"
+    },
     "source": "fleet_ssh.py",
     "specs": [
       "check",

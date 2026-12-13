@@ -998,6 +998,15 @@ async def get_builtin_tools(
 
         builtin_functions = [func for func in builtin_functions if func.__name__ not in MUTATING_MEMORY_TOOLS]
 
+    # Per-request state for the builtin naming block below: the manifest's optional
+    # public_names maps, and the set of names already claimed in THIS request. The claim set
+    # must not outlive one assembly, or the second chat request would find everything taken.
+    _claimed_builtin_names: set[str] = set()
+    BUILTIN_PUBLIC_NAMES = {
+        _slug: (_meta.get('public_names') or {})
+        for _slug, _meta in builtin_registry.load_manifest().items()
+    }
+
     for func in builtin_functions:
         # Namespacing, for the shipped builtin tools only.
         #
@@ -1013,8 +1022,22 @@ async def get_builtin_tools(
         #
         # Only tools carrying `__owv_slug__` are renamed, so nothing about the existing
         # native builtins changes.
+        #
+        # RiRi, 2026-12-13: the double-underscore scheme made every fleet tool laughable to
+        # type and read (fleet_ssh__run_ssh). Builtin exports may now claim a plain name via
+        # the manifest's optional `public_names` map ({internal: exposed} per slug). The
+        # namespaced form remains the default AND the collision fallback: a claimed name that
+        # an earlier function in this same list already took falls back to `<slug>__<name>`,
+        # which preserves the no-silent-replacement invariant the scheme exists for.
         slug = getattr(func, '__owv_slug__', None)
-        exposed_name = f'{slug}__{func.__name__}' if slug else func.__name__
+        if slug:
+            exposed_name = BUILTIN_PUBLIC_NAMES.get(slug, {}).get(func.__name__) or f'{slug}__{func.__name__}'
+            if exposed_name in _claimed_builtin_names:
+                # Someone already holds the plain name; do not replace it silently.
+                exposed_name = f'{slug}__{func.__name__}'
+            _claimed_builtin_names.add(exposed_name)
+        else:
+            exposed_name = func.__name__
 
         callable = await get_async_tool_function_and_apply_extra_params(
             func,
