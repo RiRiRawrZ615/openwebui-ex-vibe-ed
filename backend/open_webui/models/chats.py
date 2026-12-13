@@ -1527,7 +1527,11 @@ class ChatTable:
         # and the engine's KV prefix cache is not disturbed.
         stored_output = message.get('output')
         if isinstance(stored_output, list) and stored_output:
-            capped_output = cap_output_items_for_storage(stored_output)
+            # image_store_dir: tool images are written once to a cache dir and the
+            # row carries a pointer; engine replay rehydrates the exact bytes.
+            capped_output = cap_output_items_for_storage(
+                stored_output, image_store_dir=DATA_DIR / 'tool-images'
+            )
             if capped_output is not stored_output:
                 message = {**message, 'output': capped_output}
 

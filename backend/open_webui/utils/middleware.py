@@ -149,6 +149,7 @@ from open_webui.utils.misc import (
     add_or_update_user_message,
     cap_output_items_for_storage,
     convert_output_to_messages,
+    rehydrate_output_images_for_engine,
     extract_urls,
     get_content_from_message,
     get_last_assistant_message,
@@ -2540,6 +2541,9 @@ def process_messages_with_output(
             # Fresh rows are already within the cap, so this is a no-op for them and
             # the rendered prefix (and the engine's KV prefix cache) stays stable.
             replay_output = cap_output_items_for_storage(message['output'], strip_images=False)
+            # Stored pointer parts become real data URIs again here, so native
+            # vision sees the exact original bytes on every continuation.
+            replay_output = rehydrate_output_images_for_engine(replay_output)
             output_messages = convert_output_to_messages(
                 replay_output,
                 raw=True,
@@ -4176,6 +4180,10 @@ async def resume_tool_calls(request, form_data, user, model, metadata, message) 
                 **({'files': display_files} if display_files else {}),
                 **({'embeds': embeds} if embeds else {}),
             }
+            # Creation-time text cap: bound what every downstream path (snapshots,
+            # storage, replay) can ever see for one tool result. Images stay whole
+            # here (strip_images=False); the save-side cap turns them into pointers.
+            result_item = cap_output_items_for_storage([result_item], strip_images=False)[0]
             output = await complete_tool_call(chat_id, message_id, item, result_item)
         except BaseException:
             item['status'] = 'incomplete'

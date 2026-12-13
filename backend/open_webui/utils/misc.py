@@ -364,7 +364,105 @@ def _tool_output_storage_caps() -> tuple[int, int]:
     return max_total, tail
 
 
-def cap_output_items_for_storage(output, *, strip_images: bool = True):
+def _persist_tool_image_copy(data_uri, store_dir):
+    """Write a tool-result image's ORIGINAL bytes to a cache dir, return (path, mime).
+
+    Stored rows then carry a pointer instead of megabytes of base64, and engine
+    replay rehydrates the exact bytes synchronously from disk (see
+    rehydrate_output_images_for_engine). No re-encode, no quality loss. None on
+    any failure, so callers fall back to their old behavior.
+    """
+    if store_dir is None or not isinstance(data_uri, str) or ',' not in data_uri:
+        return None
+    try:
+        import base64 as _b64
+
+        header, _, b64_data = data_uri.partition(',')
+        if not header.startswith('data:') or not b64_data:
+            return None
+        mime = header[5:].split(';')[0] or 'image/png'
+        raw = _b64.b64decode(b64_data)
+        digest = hashlib.sha256(raw).hexdigest()[:16]
+        ext = {
+            'image/jpeg': '.jpg',
+            'image/jpg': '.jpg',
+            'image/png': '.png',
+            'image/webp': '.webp',
+            'image/gif': '.gif',
+        }.get(mime, '.img')
+        from pathlib import Path as _Path
+
+        directory = _Path(store_dir)
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f'{digest}{ext}'
+        if not path.is_file():
+            tmp = path.with_name(path.name + '.tmp')
+            tmp.write_bytes(raw)
+            tmp.replace(path)
+        return str(path), mime
+    except Exception:
+        return None
+
+
+def rehydrate_output_images_for_engine(output):
+    """Turn stored pointer parts back into data URIs for the engine request.
+
+    The save-side cap stores image parts as {'image_file': <path>, 'image_mime': ...}
+    pointers so rows stay small. The engine's native vision needs real bytes, so on
+    every replay the pointer is read back synchronously and inlined as a data URI.
+    Data-URI parts pass through untouched (in-flight turns), so nothing here can
+    degrade pixels or break the live path.
+    """
+    if not output or not isinstance(output, list):
+        return output
+    import base64 as _b64
+
+    changed = False
+    out = []
+    for item in output:
+        if not isinstance(item, dict) or item.get('type') != 'function_call_output':
+            out.append(item)
+            continue
+        parts = item.get('output')
+        if not isinstance(parts, list):
+            out.append(item)
+            continue
+        new_parts = []
+        item_changed = False
+        for part in parts:
+            if isinstance(part, dict) and part.get('type') == 'input_image':
+                url = part.get('image_url')
+                fpath = part.get('image_file')
+                if isinstance(url, str) and url.startswith('data:'):
+                    new_parts.append(part)
+                    continue
+                if fpath:
+                    try:
+                        with open(fpath, 'rb') as f:
+                            raw = f.read()
+                        mime = part.get('image_mime') or 'image/png'
+                        new_parts.append(
+                            {
+                                **part,
+                                'image_url': f'data:{mime};base64,{_b64.b64encode(raw).decode()}',
+                            }
+                        )
+                        item_changed = True
+                        continue
+                    except Exception:
+                        pass
+                new_parts.append(part)
+            else:
+                new_parts.append(part)
+        if item_changed:
+            out.append({**item, 'output': new_parts})
+            changed = True
+        else:
+            out.append(item)
+    return out if changed else output
+
+
+def cap_output_items_for_storage(output, *, strip_images: bool = True, image_store_dir=None):
     """Return a storage-safe copy of an OR-aligned output list.
 
     WHY: chat 56b767c8 (2026-12-12) overflowed its context because three turns
@@ -383,9 +481,13 @@ def cap_output_items_for_storage(output, *, strip_images: bool = True):
         images mid-task. Only the stored copy is trimmed.
       - Text over the cap keeps head + tail (the result lives at the end) with
         a marker between. Defaults: 32768 chars total, 8192 tail.
-      - input_image parts carrying a data: URI become a text note in the stored
-        copy (the live-turn copy keeps the real image; the UI display copy lives
-        in the item's 'files' field). Non-data URLs (http/path) are kept.
+      - input_image parts carrying a data: URI become POINTER parts in the stored
+        copy when image_store_dir is given: the original bytes are written once to
+        the cache dir and the row carries {image_file, image_mime}, so replay can
+        rehydrate exact bytes for native vision (rehydrate_output_images_for_engine).
+        Without a store dir they become a text note (legacy). The live-turn copy
+        always keeps the real data URI; the UI display copy lives in 'files'.
+        Non-data URLs (http/path) are kept.
       - strip_images=False is the legacy-replay mode: text capped, images left
         alone, so old vision chats keep working.
 
@@ -425,16 +527,51 @@ def cap_output_items_for_storage(output, *, strip_images: bool = True):
             elif strip_images and isinstance(part, dict) and part.get('type') == 'input_image':
                 url = part.get('image_url')
                 if isinstance(url, str) and url.startswith('data:'):
-                    new_parts.append(
-                        {'type': 'input_text', 'text': '[image omitted from stored history]'}
-                    )
+                    stored = _persist_tool_image_copy(url, image_store_dir)
+                    if stored:
+                        abs_path, mime = stored
+                        new_parts.append(
+                            {
+                                'type': 'input_image',
+                                'image_url': '',
+                                'image_file': abs_path,
+                                'image_mime': mime,
+                            }
+                        )
+                    else:
+                        new_parts.append(
+                            {'type': 'input_text', 'text': '[image omitted from stored history]'}
+                        )
                     item_changed = True
                     continue
                 new_parts.append(part)
             else:
                 new_parts.append(part)
-        if item_changed:
-            capped.append({**item, 'output': new_parts})
+        # The display 'files' copy used to carry the same full data URI; nothing
+        # renders it anymore (the tool-card image block was removed), so blank it in
+        # the stored copy too. The live-turn copy is untouched.
+        files_val = item.get('files')
+        files_out = files_val
+        files_changed = False
+        if isinstance(files_val, list):
+            new_files = []
+            f_changed = False
+            for f in files_val:
+                if isinstance(f, dict) and isinstance(f.get('url'), str) and f['url'].startswith('data:'):
+                    new_files.append({**f, 'url': ''})
+                    f_changed = True
+                else:
+                    new_files.append(f)
+            if f_changed:
+                files_out = new_files
+                files_changed = True
+        if item_changed or files_changed:
+            new_item = {**item}
+            if item_changed:
+                new_item['output'] = new_parts
+            if files_changed:
+                new_item['files'] = files_out
+            capped.append(new_item)
             changed = True
         else:
             capped.append(item)
