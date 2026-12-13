@@ -896,15 +896,15 @@
 
 		<div class="flex-auto w-0 pl-1 relative">
 			{#if !compactPreview}
-				<div class="flex items-center gap-1.5">
+				<div class="flex items-center gap-1.5 overflow-x-auto scrollbar-hidden whitespace-nowrap">
 					<img
 						src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${model?.id ?? message.model}`}
 						alt=""
-						class="size-5 rounded-md object-cover shrink-0"
+						class="size-5 rounded-md object-contain shrink-0"
 					/>
 					<Name>
 						<Tooltip content={localizedModelName} placement="top-start">
-						<span id="response-message-model-name" class="line-clamp-1 text-black dark:text-white">
+						<span id="response-message-model-name" class="whitespace-nowrap text-black dark:text-white">
 							{localizedModelName}
 						</span>
 					</Tooltip>
