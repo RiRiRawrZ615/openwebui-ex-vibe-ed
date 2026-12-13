@@ -915,7 +915,7 @@
 			{/if}
 
 			<div>
-				<div class="chat-{message.role} w-full min-w-full rounded-3xl bg-gray-100 dark:bg-gray-800 px-3 py-2">
+				<div class="chat-{message.role} w-full min-w-full">
 					<div>
 						{#if model?.info?.meta?.capabilities?.status_updates ?? true}
 							<StatusHistory statusHistory={message?.statusHistory} />
@@ -1058,7 +1058,7 @@
 
 						<div
 							bind:this={contentContainerElement}
-							class="w-full flex flex-col relative {edit ? 'hidden' : ''}"
+							class="w-full flex flex-col relative {edit ? 'hidden' : ''} {hasResponseContent && !edit ? 'rounded-3xl bg-gray-200 dark:bg-black/20 px-3 py-2' : ''}"
 							id="response-content-container"
 						>
 							{#if hasResponseContent && message.error !== true}
