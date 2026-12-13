@@ -294,7 +294,7 @@
 		{#if open}
 			<div transition:slide={{ duration: 300, easing: quintOut, axis: 'y' }}>
 				<div
-					class="border border-gray-50 dark:border-gray-850/30 rounded-2xl my-1.5 p-2.5 space-y-2"
+					class="rounded-2xl my-1.5 p-2.5 space-y-2"
 				>
 					{#if args}
 						<!-- Input -->

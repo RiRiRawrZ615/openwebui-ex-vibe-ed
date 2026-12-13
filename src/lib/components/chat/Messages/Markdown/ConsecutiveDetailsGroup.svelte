@@ -228,7 +228,7 @@
      rounded container whose header carries the summary and a chevron on the far right, and
      whose body holds the individual calls. Collapsed by default, because the transcript the
      user reads is the prose; the transcript of how it was produced is reference material. -->
-<div {id} class="my-2 w-full min-w-0 rounded-2xl border border-gray-50 dark:border-gray-850 bg-white dark:bg-gray-900">
+<div {id} class="my-2 w-full min-w-0 rounded-2xl bg-white dark:bg-gray-900">
 	<div class="flex w-full min-w-0 items-center gap-2 px-3.5 py-2">
 		<div
 			role="button"

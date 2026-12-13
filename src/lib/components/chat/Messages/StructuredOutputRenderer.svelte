@@ -86,7 +86,7 @@
 	{#if displayItem.type === 'message'}
 		{#if renderMarkdown}
 			<div
-				class="markdown-prose rounded-3xl bg-gray-200 dark:bg-black/20 px-3 py-2"
+				class="markdown-prose rounded-3xl bg-gray-200 dark:bg-gray-900 px-3 py-2"
 				use:commentSurface={{
 					resource_type: 'chat',
 					resource_id: chatId,
@@ -122,7 +122,7 @@
 			</div>
 		{:else}
 			<div
-				class="whitespace-pre-wrap text-[0.9375rem] rounded-3xl bg-gray-200 dark:bg-black/20 px-3 py-2"
+				class="whitespace-pre-wrap text-[0.9375rem] rounded-3xl bg-gray-200 dark:bg-gray-900 px-3 py-2"
 				use:commentSurface={{
 					resource_type: 'chat',
 					resource_id: chatId,
@@ -203,6 +203,63 @@
 				/>
 			</div>
 		</Collapsible>
+{:else if displayItem.type === 'reasoning_group'}
+	<Collapsible
+		id={`${id}-${displayItem.id}`}
+		title={`Thoughts (${displayItem.tokens.length})`}
+		attributes={null}
+		messageDone={done}
+		open={false}
+		className="mb-1.5"
+		buttonClassName="w-fit py-0.5 text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition"
+		chevronClassName="size-2.5"
+		chevronStrokeWidth="3"
+		chevron={true}
+	>
+		<div slot="content" class="ms-1 ps-3 flex flex-col gap-1 border-s-2 border-gray-200/60 dark:border-gray-800">
+			{#each displayItem.tokens as token, tokenIndex (token.attributes?.id ?? tokenIndex)}
+				<Collapsible
+					id={`${id}-${displayItem.id}-${tokenIndex}`}
+					title={token.summary}
+					attributes={token.attributes}
+					messageDone={done}
+					open={(token as OutputDetailToken & { open?: boolean }).open ?? false}
+					className="w-full"
+					buttonClassName="w-fit py-0.5 text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition"
+					chevronClassName="size-2.5"
+					chevronStrokeWidth="3"
+					chevron={true}
+				>
+					<div
+						slot="content"
+						class="markdown-prose-sm thinking-prose mt-1.5 mb-2 mx-0.5 rounded-lg bg-gray-50/60 px-3 py-2 text-gray-500 dark:bg-white/[0.03] dark:text-gray-400"
+					>
+						<Markdown
+							id={`${id}-${displayItem.id}-${tokenIndex}-md`}
+							{chatId}
+							{messageId}
+							content={token.text}
+							{model}
+							{save}
+							{preview}
+							{compactPreview}
+							{done}
+							{allowEmbeds}
+							{editCodeBlock}
+							{topPadding}
+							{sourceIds}
+							{onSourceClick}
+							{onTaskClick}
+							{onToolCallResolved}
+							{onSave}
+							{onUpdate}
+							{onPreview}
+						/>
+					</div>
+				</Collapsible>
+			{/each}
+		</div>
+	</Collapsible>
 	{:else if displayItem.type === 'detail_group'}
 		<ConsecutiveDetailsGroup
 			id={`${id}-${displayItem.id}`}

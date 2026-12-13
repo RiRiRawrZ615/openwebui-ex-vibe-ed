@@ -81,6 +81,13 @@ export type OutputDisplayItem =
 			token: OutputDetailToken;
 	  }
 	| {
+			// Consecutive reasoning items collapsed into one 'Thoughts' row whose body
+			// holds each individual thought, itself expandable (RiRi, 2026-12-12).
+			type: 'reasoning_group';
+			id: string;
+			tokens: OutputDetailToken[];
+	  }
+	| {
 			type: 'file';
 			id: string;
 			item: Record<string, unknown>;
@@ -635,7 +642,37 @@ export function buildOutputDisplayItems(output: OutputItem[] = []): OutputDispla
 		seenIds.add(displayItem.id);
 	});
 
-	return displayItems;
+	// Collapse runs of consecutive thinking rows into one 'Thoughts' group. A chain of
+	// thoughts between tool calls or before a reply becomes a single collapsed row; each
+	// thought stays individually expandable inside it (RiRi, 2026-12-12).
+	const collapsedItems: OutputDisplayItem[] = [];
+	let run: OutputDisplayItem[] = [];
+	const flushRun = () => {
+		if (run.length === 0) {
+			return;
+		}
+		if (run.length === 1) {
+			collapsedItems.push(run[0]);
+		} else {
+			collapsedItems.push({
+				type: 'reasoning_group',
+				id: `rg-${run[0].id}`,
+				tokens: run.map((d) => (d as { token: OutputDetailToken }).token)
+			});
+		}
+		run = [];
+	};
+	for (const di of displayItems) {
+		if (di.type === 'reasoning') {
+			run.push(di);
+		} else {
+			flushRun();
+			collapsedItems.push(di);
+		}
+	}
+	flushRun();
+
+	return collapsedItems;
 }
 
 export function getOutputText(output?: OutputItem[] | null): string {
