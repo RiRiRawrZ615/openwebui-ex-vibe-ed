@@ -46,6 +46,7 @@
 	import { getModels } from '$lib/apis';
 
 	import ChevronDown from '$lib/components/icons/ChevronDown.svelte';
+	import { WEBUI_API_BASE_URL } from '$lib/constants';
 	import Check from '$lib/components/icons/Check.svelte';
 	import Download from '$lib/components/icons/Download.svelte';
 	import Search from '$lib/components/icons/Search.svelte';
@@ -921,7 +922,7 @@
 		on:click={toggleOpen}
 	>
 		<div
-			class="flex w-full min-w-0 text-left px-0.5 bg-transparent {triggerClassName} justify-between {($settings?.highContrastMode ??
+			class="flex w-full min-w-0 items-center text-left px-0.5 bg-transparent {triggerClassName} justify-between {($settings?.highContrastMode ??
 			false)
 				? 'dark:placeholder-gray-100 placeholder-gray-800'
 				: 'placeholder-gray-400'}"
@@ -934,7 +935,24 @@
 				);
 			}}
 		>
-			<span class="min-w-0 flex-1 truncate">{triggerLabel}</span>
+			{#if $mobile}
+				<!-- Mobile: the model's profile icon replaces the full name. A long model id is
+				     the one footer item with a wide intrinsic width, and on a ~390px viewport it
+				     squeezed the icon cluster into the hidden horizontal scroll. The icon carries
+				     the same identity (workspace profile image), the tap target still opens the
+				     full list with names, and aria-label keeps the full name for readers. -->
+				<img
+					src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${selectedModel?.model?.id ?? ''}`}
+					alt=""
+					class="size-5 shrink-0 rounded object-cover"
+					onerror={(e) => {
+						const el = e.currentTarget;
+						el.style.display = 'none';
+					}}
+				/>
+			{:else}
+				<span class="min-w-0 flex-1 truncate">{triggerLabel}</span>
+			{/if}
 			<ChevronDown className="ml-1 size-2.5 shrink-0 self-center" strokeWidth="2.5" />
 		</div>
 	</button>
