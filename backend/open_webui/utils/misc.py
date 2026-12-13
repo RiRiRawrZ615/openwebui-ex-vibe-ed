@@ -498,10 +498,64 @@ def cap_output_items_for_storage(output, *, strip_images: bool = True, image_sto
         return output
     max_total, tail_chars = _tool_output_storage_caps()
     head_chars = max_total - tail_chars
+
+    def _cap_text(text):
+        """Cap one raw string field; returns (text, changed)."""
+        if not isinstance(text, str) or len(text) <= max_total:
+            return text, False
+        removed = len(text) - head_chars - tail_chars
+        return (
+            text[:head_chars]
+            + f'\n\n[... {removed} chars truncated in stored history ...]\n\n'
+            + (text[-tail_chars:] if tail_chars else ''),
+            True,
+        )
+
     capped = []
     changed = False
     for item in output:
-        if not isinstance(item, dict) or item.get('type') != 'function_call_output':
+        if not isinstance(item, dict):
+            capped.append(item)
+            continue
+        # Write-tool arguments and reasoning blocks are the other two unbounded
+        # text carriers in stored rows (the 2026-12-13 residual scan found 342
+        # fat rows made mostly of them). Same cap, same marker, same rules.
+        if item.get('type') == 'function_call':
+            new_args, arg_changed = _cap_text(item.get('arguments'))
+            if arg_changed:
+                capped.append({**item, 'arguments': new_args})
+                changed = True
+            else:
+                capped.append(item)
+            continue
+        if item.get('type') == 'reasoning':
+            content = item.get('content')
+            if isinstance(content, str):
+                new_text, r_changed = _cap_text(content)
+                if r_changed:
+                    capped.append({**item, 'content': new_text})
+                    changed = True
+                else:
+                    capped.append(item)
+                continue
+            if isinstance(content, list):
+                new_parts = []
+                r_changed = False
+                for part in content:
+                    if isinstance(part, dict) and isinstance(part.get('text'), str):
+                        new_text, p_changed = _cap_text(part['text'])
+                        if p_changed:
+                            new_parts.append({**part, 'text': new_text})
+                            r_changed = True
+                            continue
+                    new_parts.append(part)
+                if r_changed:
+                    capped.append({**item, 'content': new_parts})
+                    changed = True
+                else:
+                    capped.append(item)
+                continue
+        if item.get('type') != 'function_call_output':
             capped.append(item)
             continue
         parts = item.get('output')

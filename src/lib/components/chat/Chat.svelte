@@ -1630,6 +1630,10 @@
 					}
 					message.bridgeCancelled = true;
 					bridgeCancellations.get(event.message_id)?.();
+					// Cancel ends the turn: let any stream smoother tail-drain on its
+					// fast path instead of waiting out the steady-state drain.
+					const cancelledSmoother = streamSmoothers.get(message.id);
+					if (cancelledSmoother) cancelledSmoother.markDone(performance.now());
 					clearContextCompaction(event.message_id);
 					if (data?.output) {
 						message.output = data.output;
