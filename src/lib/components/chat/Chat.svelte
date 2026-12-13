@@ -3586,6 +3586,39 @@
 		history = history;
 	};
 
+	// Preserve object identity of unchanged output items across full-array snapshot emits.
+	// The backend re-sends the whole output array on every completion event (OR streams are
+	// cumulative). Assigning a fresh array makes every item a new object, so Svelte's keyed
+	// each blocks and prop equality re-render the entire message: on a large turn that is the
+	// 2fps crawl that outlives the engine and wastes time waiting on nothing. Reusing the
+	// previous object for items whose id, status and text signature did not change keeps them
+	// skipped; only new or genuinely changed items re-render. Text deltas still append through
+	// the delta path untouched, so streaming smoothness does not change.
+	const outputItemSignature = (item: any): string => {
+		if (!item || typeof item !== 'object') return '';
+		const parts = item.content ?? item.output ?? [];
+		let n = 0;
+		if (Array.isArray(parts)) {
+			for (const p of parts) {
+				const t = p?.text ?? p?.value;
+				if (typeof t === 'string') n += t.length;
+			}
+		}
+		return `${item.id}|${item.status}|${n}`;
+	};
+	const mergeOutputPreservingIdentity = (prev: any[], next: any[]): any[] => {
+		if (!Array.isArray(prev) || !prev.length || !Array.isArray(next)) return next;
+		const byId = new Map<string, any>();
+		for (const it of prev) {
+			if (it && typeof it === 'object' && it.id) byId.set(it.id, it);
+		}
+		return next.map((it) => {
+			const old = it && typeof it === 'object' && it.id ? byId.get(it.id) : undefined;
+			if (old && outputItemSignature(old) === outputItemSignature(it)) return old;
+			return it;
+		});
+	};
+
 	const chatCompletionEventHandler = async (data, message, chatId, shared = false) => {
 		// Stop authority: see responseCompletionEventHandler. A done message is final;
 		// late events for it are dropped instead of extending it.
@@ -3597,10 +3630,11 @@
 			else handleOpenAIError(error, message);
 		}
 
-		// Store raw OR-aligned output items from backend
+		// Store raw OR-aligned output items from backend, preserving identity of unchanged
+		// items so completed items (including fat tool outputs) skip re-render.
 		if (output) {
-			message.output = output;
-			message.content = getOutputText(output);
+			message.output = mergeOutputPreservingIdentity(message.output, output);
+			message.content = getOutputText(message.output);
 			if (
 				data.type === 'response.output_text.delta' &&
 				!shared &&

@@ -374,20 +374,12 @@
 		{/if}
 	{/if}
 
-	<!-- Files display (images etc.) when done -->
-	{#if isDone}
-		{#if typeof files === 'object'}
-			{#each files ?? [] as file, idx}
-				{#if typeof file === 'string'}
-					{#if file.startsWith('data:image/')}
-						<Image id={`${componentId}-tool-call-result-${idx}`} src={file} alt="Image" />
-					{/if}
-				{:else if typeof file === 'object'}
-					{#if (file.type === 'image' || (file?.content_type ?? '').startsWith('image/')) && file.url}
-						<Image id={`${componentId}-tool-call-result-${idx}`} src={file.url} alt="Image" />
-					{/if}
-				{/if}
-			{/each}
-		{/if}
-	{/if}
+	<!-- Images are deliberately NOT drawn inside the tool-call card (RiRi, 2026-12-13).
+	     This block used to render every data-URI and image-url entry of the result's files
+	     list here, so a read_file of a screenshot painted a full image inside the collapsed
+	     tool window: wrong placement, a heavy DOM node inside a card that re-renders, and a
+	     second copy of the pixels the chat body already shows when an image is displayed
+	     inline. The engine still receives the image server-side (native vision path is
+	     untouched); explicit inline display still renders in the chat body. If a future
+	     surface wants tool-result images, add it there, not in this card. -->
 </div>
