@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- Fork section. Entries below this marker describe upstream Open WebUI, not this build. -->
 
+## [1.2.6] - 2026-12-13
+
+The prompt-cache-restored release: reverts the 1.2.5 memory-injection changes that broke the
+engine's cross-turn conversation cache, and adds Arch packaging next to the RPM.
+
+### Changed
+
+- **Reverted the per-chat recall pin and the append-only mid-chat memory deltas** (commits
+  dde100a01, 7061733ed, 690da28b1, all shipped in 1.2.5). Measured 2026-12-13: from the restart
+  that first picked up that code, the engine's conversation cache never restored across turns
+  again. Every turn boundary cold-read the full context (53-136 s at 122K-250K tokens, growing
+  with context; zero "restored" events in the engine log, while within-turn reuse stayed at
+  97-99%). The new injection shifted the prompt prefix between turns, so the engine's parked
+  snapshot no longer matched the next turn's prompt and the restore never fired. Injection is
+  back to the pre-1.2.5 behavior: a memory write can again cost one cold re-read per write, and
+  only memory is affected; cross-turn restore is back, which is the far more expensive miss.
+
+### Added
+
+- **Arch packaging** (packaging/arch/PKGBUILD): mirrors the RPM layout, frontend built from
+  source, for CachyOS/Arch installs. Releases ship three artifacts again: the Arch package,
+  the noarch RPM, and the PKGBUILD, plus SHA256SUMS.
+
 ## [1.2.5] - 2026-12-13
 
 The prompt-cache-holds release: memory recall is pinned per chat so a mid-chat memory write can
