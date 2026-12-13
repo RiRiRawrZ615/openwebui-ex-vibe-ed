@@ -4,6 +4,7 @@ import collections.abc
 import hashlib
 import ipaddress
 import logging
+import os
 import re
 import threading
 import time
@@ -346,6 +347,98 @@ def get_provider_function(item: dict) -> dict:
         'name': function.get('name', ''),
         'arguments': arguments if isinstance(arguments, str) else JSONCodec.dumps(arguments),
     }
+
+
+def _tool_output_storage_caps() -> tuple[int, int]:
+    """(max_text_chars, tail_chars) for stored tool outputs, env-overridable."""
+    try:
+        max_total = int(os.environ.get('OWV_TOOL_OUTPUT_MAX', '32768'))
+    except (TypeError, ValueError):
+        max_total = 32768
+    try:
+        tail = int(os.environ.get('OWV_TOOL_OUTPUT_TAIL', '8192'))
+    except (TypeError, ValueError):
+        tail = 8192
+    max_total = max(max_total, 1024)
+    tail = max(0, min(tail, max_total))
+    return max_total, tail
+
+
+def cap_output_items_for_storage(output, *, strip_images: bool = True):
+    """Return a storage-safe copy of an OR-aligned output list.
+
+    WHY: chat 56b767c8 (2026-12-12) overflowed its context because three turns
+    stored ~5MB of function_call_output: a 2MB double-JSON-encoded rsync log and
+    two read_file results carrying full base64 image data URIs (1.4MB + 0.57MB).
+    Stored rows are replayed on every continuation, so one fat tool result costs
+    the whole chat.
+
+    POLICY (prompt-cache safe):
+      - Applied ONLY at persistence time (and defensively when replaying legacy
+        rows). Deterministic, write-once: a capped item is capped forever, so
+        the rendered prefix never changes between requests and the engine's KV
+        prefix cache stays valid. Nothing rewrites prior turns.
+      - The in-flight turn keeps its uncapped list: middleware holds its own
+        copy, so the live model still sees the full tool result and current
+        images mid-task. Only the stored copy is trimmed.
+      - Text over the cap keeps head + tail (the result lives at the end) with
+        a marker between. Defaults: 32768 chars total, 8192 tail.
+      - input_image parts carrying a data: URI become a text note in the stored
+        copy (the live-turn copy keeps the real image; the UI display copy lives
+        in the item's 'files' field). Non-data URLs (http/path) are kept.
+      - strip_images=False is the legacy-replay mode: text capped, images left
+        alone, so old vision chats keep working.
+
+    Returns the input list unchanged (same object) when nothing needed trimming,
+    so callers can use identity to skip work.
+    """
+    if not output or not isinstance(output, list):
+        return output
+    max_total, tail_chars = _tool_output_storage_caps()
+    head_chars = max_total - tail_chars
+    capped = []
+    changed = False
+    for item in output:
+        if not isinstance(item, dict) or item.get('type') != 'function_call_output':
+            capped.append(item)
+            continue
+        parts = item.get('output')
+        if not isinstance(parts, list):
+            capped.append(item)
+            continue
+        new_parts = []
+        item_changed = False
+        for part in parts:
+            if isinstance(part, dict) and part.get('type') == 'input_text':
+                text = part.get('text') or ''
+                if len(text) > max_total:
+                    removed = len(text) - head_chars - tail_chars
+                    text = (
+                        text[:head_chars]
+                        + f'\n\n[... {removed} chars truncated in stored history ...]\n\n'
+                        + (text[-tail_chars:] if tail_chars else '')
+                    )
+                    new_parts.append({**part, 'text': text})
+                    item_changed = True
+                    continue
+                new_parts.append(part)
+            elif strip_images and isinstance(part, dict) and part.get('type') == 'input_image':
+                url = part.get('image_url')
+                if isinstance(url, str) and url.startswith('data:'):
+                    new_parts.append(
+                        {'type': 'input_text', 'text': '[image omitted from stored history]'}
+                    )
+                    item_changed = True
+                    continue
+                new_parts.append(part)
+            else:
+                new_parts.append(part)
+        if item_changed:
+            capped.append({**item, 'output': new_parts})
+            changed = True
+        else:
+            capped.append(item)
+    return capped if changed else output
 
 
 def convert_output_to_messages(

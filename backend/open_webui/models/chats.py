@@ -21,7 +21,12 @@ from open_webui.models.automations import AutomationRun
 from open_webui.models.chat_messages import ChatMessage, ChatMessages
 from open_webui.models.folders import Folders
 from open_webui.models.tags import Tag, TagModel, Tags
-from open_webui.utils.misc import get_output_text, sanitize_data_for_db, sanitize_text_for_db
+from open_webui.utils.misc import (
+    cap_output_items_for_storage,
+    get_output_text,
+    sanitize_data_for_db,
+    sanitize_text_for_db,
+)
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import (
     JSON,
@@ -1513,6 +1518,18 @@ class ChatTable:
             output_text = get_output_text(message.get('output'))
             if output_text:
                 message['content'] = output_text
+
+        # Storage-side tool-output cap (cap_output_items_for_storage): the persisted
+        # copy is trimmed so fat tool results (huge logs, base64 image data URIs) stop
+        # accumulating in rows that get replayed every continuation. The caller's
+        # in-flight list is NOT mutated, so the live turn keeps full results and
+        # images. Deterministic and write-once, so the rendered prefix stays stable
+        # and the engine's KV prefix cache is not disturbed.
+        stored_output = message.get('output')
+        if isinstance(stored_output, list) and stored_output:
+            capped_output = cap_output_items_for_storage(stored_output)
+            if capped_output is not stored_output:
+                message = {**message, 'output': capped_output}
 
         message = self._clean_null_bytes(message)
         message_id = self._clean_null_bytes(message_id)

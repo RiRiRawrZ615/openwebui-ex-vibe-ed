@@ -147,6 +147,7 @@ from open_webui.utils.memory import add_memory_context, review_memory_after_turn
 from open_webui.utils.misc import (
     add_or_update_system_message,
     add_or_update_user_message,
+    cap_output_items_for_storage,
     convert_output_to_messages,
     extract_urls,
     get_content_from_message,
@@ -2533,9 +2534,14 @@ def process_messages_with_output(
             processed.extend(speech)
             continue
         if message.get('role') == 'assistant' and message.get('output'):
-            # Use output items for clean OpenAI-format messages
+            # Use output items for clean OpenAI-format messages.
+            # Defensive cap for LEGACY rows stored before the save-side cap landed:
+            # text-only (strip_images=False) so old vision chats keep their images.
+            # Fresh rows are already within the cap, so this is a no-op for them and
+            # the rendered prefix (and the engine's KV prefix cache) stays stable.
+            replay_output = cap_output_items_for_storage(message['output'], strip_images=False)
             output_messages = convert_output_to_messages(
-                message['output'],
+                replay_output,
                 raw=True,
                 reasoning_format=reasoning_format,
                 flatten_tool_images=True,
