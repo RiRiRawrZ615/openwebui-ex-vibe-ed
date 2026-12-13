@@ -945,7 +945,7 @@
 					src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${selectedModel?.model?.id ?? ''}`}
 					alt=""
 					class="size-5 shrink-0 rounded object-cover"
-					onerror={(e) => {
+					on:error={(e) => {
 						const el = e.currentTarget;
 						el.style.display = 'none';
 					}}

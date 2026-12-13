@@ -19,6 +19,7 @@
 	import DropdownMenu from '$lib/components/common/DropdownMenu.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import Cloud from '$lib/components/icons/Cloud.svelte';
+	import ChevronDown from '$lib/components/icons/ChevronDown.svelte';
 
 	const i18n = getContext('i18n');
 
@@ -145,7 +146,11 @@
 			>
 				<Cloud className="size-3.5" strokeWidth="2" />
 
-				{#if $selectedTerminalId && selectedLabel}
+				{#if $mobile}
+					<!-- Mobile: icon + chevron only; the name span is a wide intrinsically
+					     item and squeezes the footer row on small viewports. -->
+					<ChevronDown className="size-2.5 shrink-0 self-center" strokeWidth="2.5" />
+				{:else if $selectedTerminalId && selectedLabel}
 					<span class="truncate text-[0.8125rem] max-w-[6.25rem] sm:max-w-[9.375rem]"
 						>{selectedLabel}</span
 					>
@@ -162,7 +167,11 @@
 				>
 					<Cloud className="size-3.5" strokeWidth="2" />
 
-					{#if $selectedTerminalId && selectedLabel}
+					{#if $mobile}
+						<!-- Mobile: icon + chevron only; the name span is a wide intrinsically
+						     item and squeezes the footer row on small viewports. -->
+						<ChevronDown className="size-2.5 shrink-0 self-center" strokeWidth="2.5" />
+					{:else if $selectedTerminalId && selectedLabel}
 						<span class="truncate text-[0.8125rem] max-w-[6.25rem] sm:max-w-[9.375rem]"
 							>{selectedLabel}</span
 						>
