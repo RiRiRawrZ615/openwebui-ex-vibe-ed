@@ -208,7 +208,7 @@ Data logic unchanged: poll /ex/engine every 2s, derive one view state, render it
     overflow: hidden;
     white-space: nowrap;
     border-radius: 1rem;
-    border: 1px solid var(--color-gray-50, #f9fafb);
+    border: none;
     background-color: var(--color-white, #ffffff);
     padding: 0.25rem 0.5rem;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -217,7 +217,6 @@ Data logic unchanged: poll /ex/engine every 2s, derive one view state, render it
     color: var(--color-gray-500, #6b7280);
   }
   :global(html.dark) .ex-pulse {
-    border-color: var(--color-gray-850, #262626);
     background-color: var(--color-gray-900, #171717);
     color: var(--color-gray-400, #9ca3af);
   }
