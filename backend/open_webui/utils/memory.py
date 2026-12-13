@@ -49,7 +49,7 @@ _PINNED_MEMORY_BLOCKS: dict[str, str] = {}
 MEMORY_DELTA_OPEN = '<memory_delta>'
 MEMORY_DELTA_CLOSE = '</memory_delta>'
 MEMORY_DELTA_BUDGET_CHARS = 4000
-_PINNED_MEMORY_DELTAS: dict[str, dict] = {}
+_PINNED_MEMORY_DELTAS: dict[str, set] = {}
 
 
 def clean_memory_content(content: str | None) -> str:
@@ -355,7 +355,7 @@ def model_allows_memory(model: dict | None) -> bool:
 
 
 
-async def add_memory_context(request, form_data: dict, user, model: dict | None = None, chat_id: str = ''):
+async def add_memory_context(request, form_data: dict, user, model: dict | None = None):
     if not model_allows_memory(model):
         return form_data
 
@@ -472,11 +472,7 @@ async def add_memory_context(request, form_data: dict, user, model: dict | None 
     # lifetime so a memory write mid-chat cannot change the prompt's interior and force a full
     # cold read on the next turn (see _PINNED_MEMORY_BLOCKS). The pinned path also skips the
     # per-turn selection work entirely.
-    # The completion body does not reliably carry chat_id (verified 2026-12-13: the frontend
-    # sends it on socket join/leave events, not in this payload), so the caller passes it from
-    # its metadata. Reading only form_data made the pin a silent no-op and every memory write
-    # kept busting the prompt cache. The form_data lookups stay as a fallback.
-    chat_id = chat_id or str(form_data.get('chat_id') or (form_data.get('metadata') or {}).get('chat_id') or '')
+    chat_id = str(form_data.get('chat_id') or (form_data.get('metadata') or {}).get('chat_id') or '')
     pinned_block = _PINNED_MEMORY_BLOCKS.get(chat_id) if chat_id else None
     if pinned_block:
         memory_context = pinned_block
@@ -501,13 +497,12 @@ async def add_memory_context(request, form_data: dict, user, model: dict | None 
         if chat_id:
             _PINNED_MEMORY_BLOCKS[chat_id] = memory_context
             # Everything that exists at pin time is covered by the base (or deliberately
-            # below its budget); rows created OR edited after this seed ship as deltas.
+            # below its budget); only rows created AFTER this seed ship as deltas.
             _PINNED_MEMORY_DELTAS[chat_id] = {
-                str(getattr(memory, 'id', '')): hash(getattr(memory, 'content', '') or '')
+                str(getattr(memory, 'id', ''))
                 for memory in (all_memories or [])
                 if getattr(memory, 'id', None)
             }
-            log.info('memory recall block pinned for chat %s (%d chars)', chat_id, len(memory_context))
     # Tail insertion, before the newest user turn. See the note above: a head write here is what made
     # a memory update cost a full cold read on the next turn.
     messages.insert(tail_insert_index(messages), {'role': 'system', 'content': memory_context})
@@ -518,29 +513,18 @@ async def add_memory_context(request, form_data: dict, user, model: dict | None 
     # the engine's prefix cache tolerates, so new rows go out here, never by re-rendering
     # the frozen base.
     if chat_id:
-        covered = _PINNED_MEMORY_DELTAS.setdefault(chat_id, {})
-        changed_rows: list[tuple[Any, bool]] = []
-        for row in all_memories or []:
-            rid = str(getattr(row, 'id', '') or '')
-            if not rid:
-                continue
-            fingerprint = hash(getattr(row, 'content', '') or '')
-            if rid not in covered:
-                changed_rows.append((row, False))
-            elif covered[rid] != fingerprint:
-                # A replaced/edited row (replace_memory_content, revise, update_memory):
-                # ship the new text as an UPDATED delta line instead of letting the frozen
-                # block go stale silently.
-                changed_rows.append((row, True))
-        if changed_rows:
+        covered = _PINNED_MEMORY_DELTAS.setdefault(chat_id, set())
+        new_rows = [
+            row
+            for row in (all_memories or [])
+            if str(getattr(row, 'id', '') or '') and str(getattr(row, 'id', '')) not in covered
+        ]
+        if new_rows:
             lines: list[str] = []
             used = 0
-            for row, is_update in sorted(
-                changed_rows, key=lambda pair: getattr(pair[0], 'updated_at', 0) or 0
-            ):
-                marker = ' (UPDATED, supersedes any earlier text)' if is_update else ''
+            for row in sorted(new_rows, key=lambda r: getattr(r, 'updated_at', 0) or 0):
                 line = (
-                    f"- [{getattr(row, 'path', None) or 'note'}]{marker} "
+                    f"- [{getattr(row, 'path', None) or 'note'}] "
                     f"{(getattr(row, 'content', '') or '').strip()}"
                 )
                 if used + len(line) > MEMORY_DELTA_BUDGET_CHARS:
@@ -551,22 +535,20 @@ async def add_memory_context(request, form_data: dict, user, model: dict | None 
             # Mark every new row covered, including any past the truncation point: the
             # truncation notice is this batch's one and only delivery, and re-shipping the
             # same rows on every later request would grow the tail without information.
-            for row, _upd in changed_rows:
-                covered[str(getattr(row, 'id', ''))] = hash(getattr(row, 'content', '') or '')
+            covered.update(str(getattr(row, 'id', '')) for row in new_rows)
             if lines:
                 messages.append(
                     {
                         'role': 'system',
                         'content': (
                             f'{MEMORY_DELTA_OPEN}\n'
-                            'Memories added or updated during this chat (the frozen block '
-                            'above was rendered when this chat started):\n'
+                            'Memories added during this chat (the frozen block above was '
+                            'rendered when this chat started):\n'
                             + '\n'.join(lines)
                             + f'\n{MEMORY_DELTA_CLOSE}'
                         ),
                     }
                 )
-                log.info('memory delta appended for chat %s: %d line(s)', chat_id, len(lines))
 
     form_data['messages'] = messages
     return form_data
