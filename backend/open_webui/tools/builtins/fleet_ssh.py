@@ -122,7 +122,13 @@ class Tools:
             return '\n'.join((f"{p.get('id', '?'):<12} {p.get('hostname', '?'):<20} {p.get('platform', '?'):<8} lan={p.get('lan_ip', '-'):<14} {('online' if p.get('online') == 'true' else 'offline')}" for p in peers))
         return '\n'.join(lines)
 
-    def run(self, target: str, command: str) -> str:
+    def run_ssh(self, target: str, command: str) -> str:
+        local_err = _local_ssh_target_error(target)
+        if local_err:
+            return local_err
+        return self._run_ssh_impl(target, command)
+
+    def _run_ssh_impl(self, target: str, command: str) -> str:
         """Run a shell command on a remote machine over SSH (key auth).
 
         Args:
@@ -250,7 +256,13 @@ def fleet(self) -> str:
     """List all machines: name, SSH target (Tailscale IP), RustDesk ID, platform, online state."""
     return _builtin_tools.fleet()
 
-def run(self, target: str, command: str) -> str:
+def run_ssh(self, target: str, command: str) -> str:
+    local_err = _local_ssh_target_error(target)
+    if local_err:
+        return local_err
+    return self._run_ssh_impl(target, command)
+
+def _run_ssh_impl(self, target: str, command: str) -> str:
     """Run a shell command on a remote machine over SSH (key auth).
 
         Args:
@@ -314,3 +326,43 @@ def check(self, target: str) -> str:
             target: machine name or IP
         """
     return _builtin_tools.check(target=target)
+
+
+_LOCAL_SSH_BLOCK_MSG = (
+    '[run_ssh] refused: {target} resolves to the machine this tool is running on. '
+    'run_ssh is for REMOTE fleet hosts only; use run_command for local work.'
+)
+
+
+def _local_ssh_target_error(target: str):
+    """Block ssh-to-self: target matching this host's name, LAN IP or tailscale IP
+    comes back as an error string instead of burning a tool call on a loopback ssh.
+    Returns None when the target is genuinely remote."""
+    import socket
+    import subprocess
+
+    t = (target or '').strip()
+    tl = t.lower()
+    if tl in ('', 'local', 'localhost'):
+        return _LOCAL_SSH_BLOCK_MSG.format(target=t or '(empty)')
+    names = {socket.gethostname().lower()}
+    try:
+        names.add(socket.gethostbyname(socket.gethostname()).lower())
+    except Exception:
+        pass
+    try:
+        out = subprocess.run(
+            ['ip', '-o', '-4', 'addr', 'show'], capture_output=True, text=True, timeout=5
+        ).stdout
+        for line in out.splitlines():
+            for tok in line.split():
+                if '/' in tok:
+                    ip = tok.split('/')[0]
+                    if ip.count('.') == 3 and not ip.startswith('127.'):
+                        names.add(ip)
+    except Exception:
+        pass
+    core = tl.split('@')[-1].split(':')[0]
+    if core in names or tl in names:
+        return _LOCAL_SSH_BLOCK_MSG.format(target=t)
+    return None
