@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- Fork section. Entries below this marker describe upstream Open WebUI, not this build. -->
 
+## [1.2.7] - 2026-12-13
+
+The re-quote-dedupe and skills-list release: kills the paraphrase-level reasoning echo loop at
+storage, and stops one legacy NULL skill row from failing the whole skills endpoint.
+
+### Fixed
+
+- **Storage-side reasoning re-quote dedupe** (dedupe_reasoning_requotes, commit 8fba516fe):
+  reasoning items that re-open with a quoted span an earlier item in the same turn already opened
+  are dropped at the persistence choke point. Covers both observed carriers: re-orientation blocks
+  re-quoting the user message with a different plan tail (14 distinct blocks in one turn, chat
+  9df61b53), and blocks re-quoting short words ("continue"). The render-side verbatim dedupe only
+  caught byte-identical re-emissions, so paraphrase echoes kept being stored, rendered as separate
+  Thought blocks, and replayed into context. Spans containing dashes or underscores are excluded so
+  code-token citations are never blanked.
+- **Skills list survives legacy NULL data rows**: SkillModel.data coerces None to {} via a
+  before-validator. The DB column is nullable and rows predating it carry NULL, which failed
+  pydantic validation (dict_type) for the entire skills endpoint.
+
 ## [1.2.6] - 2026-12-13
 
 The prompt-cache-restored release: reverts the 1.2.5 memory-injection changes that broke the
