@@ -1,0 +1,62 @@
+# Maintainer: RiRi <riri@localhost>
+# OpenWebVibes on Arch Linux and CachyOS. The rpm (packaging/openwebvibes.spec) is the reference
+# layout; this mirrors it file for file, minus the s6 overlay units (container-only, meaningless
+# here). The frontend is compiled from source with nodejs/npm, because build/ is gitignored and
+# therefore absent from the GitHub tag tarball. The GitHub release also carries a prebuilt
+# .pkg.tar.zst assembled from the same commit for anyone who would rather not run the npm build;
+# install it with: sudo pacman -U ./openwebvibes-1.2.5-1-any.pkg.tar.zst
+#
+# Python dependencies are NOT bundled, same policy as the rpm: a frozen environment built against
+# one GPU is wrong or dead weight on another. ensure-venv.sh creates the environment on first run
+# against the local interpreter (Arch's python ships venv/ensurepip, so no python-pip package is
+# needed as a dependency).
+pkgname=openwebvibes
+pkgver=1.2.5
+pkgrel=1
+pkgdesc="Open Web Vibes: a personal Open WebUI fork with proportional context management, per-chat retrieval memory, a theme engine, and fleet launcher scripts"
+arch=('any')
+url="https://github.com/RiRiRawrZ615/openwebui-ex-vibe-ed"
+license=('MIT')
+depends=('bash' 'python' 'tmux' 'curl')
+makedepends=('nodejs' 'npm')
+options=('!debug' '!strip')
+source=("$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('0607c6df876224d72ad47e9f852f478ef3c3526ff71a7bc7f57b9d3008f48076')
+
+build() {
+  cd "$srcdir/openwebui-ex-vibe-ed-$pkgver"
+  npm ci
+  # prebuild runs the crypto artifact verify, then pyodide:fetch (network), then the vite build.
+  npm run build
+}
+
+package() {
+  cd "$srcdir/openwebui-ex-vibe-ed-$pkgver"
+
+  install -d "$pkgdir"/usr/lib/openwebvibes/launcher \
+              "$pkgdir"/usr/bin \
+              "$pkgdir"/etc/openwebvibes \
+              "$pkgdir"/etc/profile.d \
+              "$pkgdir"/usr/lib/systemd/system \
+              "$pkgdir"/usr/share/licenses/"$pkgname"
+
+  # env.py reads CHANGELOG.md at import time; ship it, same as the rpm.
+  cp -a backend "$pkgdir"/usr/lib/openwebvibes/
+  cp -a build "$pkgdir"/usr/lib/openwebvibes/
+  install -m 644 CHANGELOG.md "$pkgdir"/usr/lib/openwebvibes/CHANGELOG.md
+
+  for f in owv.sh owv-packaged.sh owv-kill.sh owv-aliases.sh owv-connections.sh owv-status.sh; do
+    install -m 755 "packaging/launcher/$f" "$pkgdir"/usr/lib/openwebvibes/launcher/"$f"
+  done
+  for f in install-detect.sh ensure-open-terminal.sh ensure-venv.sh ensure-bili.sh; do
+    install -m 755 "packaging/$f" "$pkgdir"/usr/lib/openwebvibes/"$f"
+  done
+
+  ln -s ../lib/openwebvibes/launcher/owv-packaged.sh "$pkgdir"/usr/bin/owv
+
+  install -m 644 packaging/etc/openwebvibes/owv.conf "$pkgdir"/etc/openwebvibes/owv.conf
+  install -m 644 packaging/profile.d/openwebvibes.sh "$pkgdir"/etc/profile.d/openwebvibes.sh
+  install -m 644 packaging/systemd/openwebvibes.service "$pkgdir"/usr/lib/systemd/system/openwebvibes.service
+
+  install -Dm 644 LICENSE "$pkgdir"/usr/share/licenses/"$pkgname"/LICENSE
+}
