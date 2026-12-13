@@ -217,7 +217,7 @@ Data logic unchanged: poll /ex/engine every 2s, derive one view state, render it
     color: var(--color-gray-500, #6b7280);
   }
   :global(html.dark) .ex-pulse {
-    background-color: var(--color-gray-900, #171717);
+    background-color: var(--color-gray-850, #1c3450);
     color: var(--color-gray-400, #9ca3af);
   }
   .ex-pulse .dot {
