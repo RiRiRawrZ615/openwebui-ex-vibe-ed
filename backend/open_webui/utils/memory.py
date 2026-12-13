@@ -40,6 +40,17 @@ MEMORY_CONTEXT_CLOSE = '</memory_context>'
 # or the first request of a chat, falls through to the live build exactly as before.
 _PINNED_MEMORY_BLOCKS: dict[str, str] = {}
 
+# Append-only delta for memories written after a chat's block was pinned. The pinned base
+# freezes the recall block's bytes; new rows must NOT re-render it (interior byte changes
+# cost a full cold read). Instead each batch of rows written after the pin ships once as a
+# small system block appended at the TRUE tail of the message list, which the engine's
+# prefix cache tolerates. Rows are tracked by id so nothing ships twice per chat per
+# process. Deltas are never rewritten or removed; they age in place until the chat ends.
+MEMORY_DELTA_OPEN = '<memory_delta>'
+MEMORY_DELTA_CLOSE = '</memory_delta>'
+MEMORY_DELTA_BUDGET_CHARS = 4000
+_PINNED_MEMORY_DELTAS: dict[str, set] = {}
+
 
 def clean_memory_content(content: str | None) -> str:
     value = (content or '').strip()
@@ -485,9 +496,60 @@ async def add_memory_context(request, form_data: dict, user, model: dict | None 
         memory_context = f'{MEMORY_CONTEXT_OPEN}\n{rendered}\n{MEMORY_CONTEXT_CLOSE}'
         if chat_id:
             _PINNED_MEMORY_BLOCKS[chat_id] = memory_context
+            # Everything that exists at pin time is covered by the base (or deliberately
+            # below its budget); only rows created AFTER this seed ship as deltas.
+            _PINNED_MEMORY_DELTAS[chat_id] = {
+                str(getattr(memory, 'id', ''))
+                for memory in (all_memories or [])
+                if getattr(memory, 'id', None)
+            }
     # Tail insertion, before the newest user turn. See the note above: a head write here is what made
     # a memory update cost a full cold read on the next turn.
     messages.insert(tail_insert_index(messages), {'role': 'system', 'content': memory_context})
+
+    # Append-only delta: memories written after this chat's block was pinned (RiRi,
+    # 2026-12-13: the pin must not blind a chat to its own new memories, or the model
+    # re-adds them and concludes there is a bug). Tail appends are the one prompt change
+    # the engine's prefix cache tolerates, so new rows go out here, never by re-rendering
+    # the frozen base.
+    if chat_id:
+        covered = _PINNED_MEMORY_DELTAS.setdefault(chat_id, set())
+        new_rows = [
+            row
+            for row in (all_memories or [])
+            if str(getattr(row, 'id', '') or '') and str(getattr(row, 'id', '')) not in covered
+        ]
+        if new_rows:
+            lines: list[str] = []
+            used = 0
+            for row in sorted(new_rows, key=lambda r: getattr(r, 'updated_at', 0) or 0):
+                line = (
+                    f"- [{getattr(row, 'path', None) or 'note'}] "
+                    f"{(getattr(row, 'content', '') or '').strip()}"
+                )
+                if used + len(line) > MEMORY_DELTA_BUDGET_CHARS:
+                    lines.append('- (delta truncated; use search_memories for the rest)')
+                    break
+                lines.append(line)
+                used += len(line)
+            # Mark every new row covered, including any past the truncation point: the
+            # truncation notice is this batch's one and only delivery, and re-shipping the
+            # same rows on every later request would grow the tail without information.
+            covered.update(str(getattr(row, 'id', '')) for row in new_rows)
+            if lines:
+                messages.append(
+                    {
+                        'role': 'system',
+                        'content': (
+                            f'{MEMORY_DELTA_OPEN}\n'
+                            'Memories added during this chat (the frozen block above was '
+                            'rendered when this chat started):\n'
+                            + '\n'.join(lines)
+                            + f'\n{MEMORY_DELTA_CLOSE}'
+                        ),
+                    }
+                )
+
     form_data['messages'] = messages
     return form_data
 
