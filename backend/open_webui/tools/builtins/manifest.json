@@ -255,17 +255,6 @@
       "revise",
       "update_memories"
     ],
-    "public_names": {
-      "forget": "forget",
-      "knowledge_guidance": "knowledge_guidance",
-      "list_paths": "list_paths",
-      "read_path": "read_path",
-      "recall": "recall",
-      "remember": "remember",
-      "replace": "replace",
-      "revise": "revise",
-      "update_memories": "update_memories"
-    },
     "tool_id": "universal_cognitive_memory_vault"
   },
   "youtube_video_parser": {

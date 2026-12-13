@@ -1038,9 +1038,6 @@ async def get_builtin_tools(
             _claimed_builtin_names.add(exposed_name)
         else:
             exposed_name = func.__name__
-            # Native names join the claim set too, so a plain-name claim from a builtin
-            # can never silently shadow a stock tool.
-            _claimed_builtin_names.add(exposed_name)
 
         callable = await get_async_tool_function_and_apply_extra_params(
             func,
