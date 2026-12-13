@@ -3185,6 +3185,14 @@
 		return false;
 	};
 
+	// Follow-scroll proximity guard: the content-visibility re-scrolls below land on moving
+	// scrollHeight values while the stream grows, and firing them unconditionally made the
+	// bottom-anchored cards and chips oscillate. Only re-scroll while the viewport is still
+	// near the bottom; a user who drifted up keeps their place.
+	const nearBottom = () =>
+		messagesContainerElement &&
+		messagesContainerElement.scrollHeight - messagesContainerElement.scrollTop - messagesContainerElement.clientHeight < 240;
+
 	const scrollToBottom = async (behavior = 'auto') => {
 		await tick();
 		if (messagesContainerElement) {
@@ -3196,14 +3204,14 @@
 
 			// Re-scroll over two frames as content-visibility resolves estimated message heights.
 			requestAnimationFrame(() => {
-				if (messagesContainerElement && autoScroll) {
+				if (messagesContainerElement && autoScroll && nearBottom()) {
 					messagesContainerElement.scrollTo({
 						top: messagesContainerElement.scrollHeight,
 						behavior
 					});
 					lastScrollTop = messagesContainerElement.scrollTop;
 					requestAnimationFrame(() => {
-						if (messagesContainerElement && autoScroll) {
+						if (messagesContainerElement && autoScroll && nearBottom()) {
 							messagesContainerElement.scrollTo({
 								top: messagesContainerElement.scrollHeight,
 								behavior

@@ -5,6 +5,12 @@
 	import Image from '$lib/components/common/Image.svelte';
 	import ToolCallDisplay from '$lib/components/common/ToolCallDisplay.svelte';
 	import ToolOutputFile from './ToolOutputFile.svelte';
+
+	// Open-state persistence for the thinking Collapsibles. Svelte reassigns exported props
+	// from the parent on every parent re-render, so a rebuilt token (a new thought landing)
+	// used to overwrite the user's expanded state and snap the block closed. The open flags
+	// live here now, keyed by message+token, and Collapsible binds to them.
+	const openStates: Record<string, boolean> = {};
 	import { resolveChatMessageToolCall } from '$lib/apis/chats';
 	import { settings } from '$lib/stores';
 	import { resolveExSettings } from '$lib/utils/exSettings';
@@ -146,7 +152,9 @@
 			title={displayItem.token.summary}
 			attributes={displayItem.token.attributes}
 			messageDone={done}
-			open={(displayItem.token as OutputDetailToken & { open?: boolean }).open ?? false}
+			{@const singleOpenKey = `reason-${messageId}-${displayItem.token.attributes?.id ?? displayItem.id}`}
+			{@const singleOpenState = (openStates[singleOpenKey] ??= (displayItem.token as OutputDetailToken & { open?: boolean }).open ?? false)}
+			bind:open={openStates[singleOpenKey]}
 			className="mb-1.5"
 			buttonClassName="w-fit py-0.5 text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition"
 			chevronClassName="size-2.5"
@@ -209,7 +217,9 @@
 		title={`Thoughts (${displayItem.tokens.length})`}
 		attributes={null}
 		messageDone={done}
-		open={false}
+		{@const groupOpenKey = `group-${messageId}-${displayItem.id}`}
+		{@const groupOpenState = (openStates[groupOpenKey] ??= false)}
+		bind:open={openStates[groupOpenKey]}
 		className="mb-1.5"
 		buttonClassName="w-fit py-0.5 text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition"
 		chevronClassName="size-2.5"
@@ -223,7 +233,9 @@
 					title={token.summary}
 					attributes={token.attributes}
 					messageDone={done}
-					open={(token as OutputDetailToken & { open?: boolean }).open ?? false}
+					{@const thoughtOpenKey = `thought-${messageId}-${displayItem.id}-${token.attributes?.id ?? tokenIndex}`}
+					{@const thoughtOpenState = (openStates[thoughtOpenKey] ??= (token as OutputDetailToken & { open?: boolean }).open ?? false)}
+					bind:open={openStates[thoughtOpenKey]}
 					className="w-full"
 					buttonClassName="w-fit py-0.5 text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition"
 					chevronClassName="size-2.5"

@@ -52,7 +52,7 @@ leading tilde. Once the provider sends its usage block they are replaced with re
 				title={chip.title}
 			>
 				<span class="text-gray-400 dark:text-gray-500">{chip.label}</span>
-				<span class="text-gray-600 dark:text-gray-300">{chip.value}</span>
+				<span class="tabular-nums text-gray-600 dark:text-gray-300">{chip.value}</span>
 			</span>
 		{/each}
 
@@ -65,7 +65,7 @@ leading tilde. Once the provider sends its usage block they are replaced with re
 					: `Window fill, source ${info.source}. Against the engine's configured window when known`}
 			>
 				<span class="text-gray-400 dark:text-gray-500">window</span>
-				<span class="text-gray-600 dark:text-gray-300">
+				<span class="tabular-nums text-gray-600 dark:text-gray-300">
 					{groupDigits(info.fill ?? 0)}{#if info.window} / {groupDigits(info.window)}{/if}
 				</span>
 			</span>
