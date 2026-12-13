@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- Fork section. Entries below this marker describe upstream Open WebUI, not this build. -->
 
+## [1.2.5] - 2026-12-13
+
+The prompt-cache-holds release: memory recall is pinned per chat so a mid-chat memory write can
+no longer force a full re-read, streams stop crawling, and tool-output storage is capped.
+
+### Fixed
+
+- **Memory writes no longer bust the prompt cache.** The recall block was rebuilt from live
+  memory rows on every request, so one add_memory mid-turn cost a full cold re-read of the whole
+  prefix (measured 2026-12-13: a 356,342-token re-read, ~3 min, on the next user message). The
+  rendered bytes are now frozen per chat_id for the chat's lifetime; mid-chat memories reach the
+  model via the tool result and search_memories, and auto-inject from the next chat. The pin is
+  armed per chat (chat_id came from nowhere before), and edited rows go through the delta path.
+- **The stream crawl is gone.** An identity-preserving output merge stopped the full re-render
+  that made long answers crawl, and tool cards no longer draw result images. A client-side
+  smoother spreads bursty chunks into steady text, drains the tail on done, and never lags the
+  engine; `owvNoSmoothing` is the kill switch.
+- **run_ssh module wrappers delegate to the Tools instance again.**
+- **Thinking-block open state persists across rebuilds**, bound through a persistent map with
+  computed keys; follow scroll is proximity-guarded so reading upward is not yanked down; stat
+  values use tabular numbers.
+
+### Changed
+
+- **Append-only mid-chat memory deltas**, with plain vault tool names: a memory written mid-chat
+  appends instead of rewriting what the engine has already cached.
+- **Plain public names for fleet builtins** via the manifest `public_names`; the fleet ssh run is
+  `run_ssh` with an ssh-to-self guard (hostname/LAN/tailscale/local).
+- **Storage caps.** Write-tool args and reasoning text are capped at storage; tool images ride as
+  pointer+rehydrate with a creation-time text cap, and dead data-URI display copies are blanked.
+- **The Thoughts group header spins** while any thought inside it streams.
+- **README refresh** merged from ex-vibe-core: new screenshots, fork positioning, engines, and
+  the setup-screen caveat.
+
+### Packaging
+
+- **Alias-collision guard in the packaged `owv-aliases.sh`.** Aliases expand at parse time inside
+  a sourced file, so an RPM-installed `owv-status` alias could abort a user rc file that defines
+  the same name as a function, killing every definition after it (observed 2026-12-13 on lp10).
+  The packaged file now unaliases every name it defines before defining them, matching the
+  user-side `owv.aliases` guard.
+
 
 ## [1.2.0-rc16] - 2026-12-12
 
