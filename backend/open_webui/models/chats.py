@@ -23,6 +23,7 @@ from open_webui.models.folders import Folders
 from open_webui.models.tags import Tag, TagModel, Tags
 from open_webui.utils.misc import (
     cap_output_items_for_storage,
+    dedupe_reasoning_requotes,
     get_output_text,
     sanitize_data_for_db,
     sanitize_text_for_db,
@@ -1532,6 +1533,9 @@ class ChatTable:
             capped_output = cap_output_items_for_storage(
                 stored_output, image_store_dir=DATA_DIR / 'tool-images'
             )
+            # Re-quote dedupe: drop reasoning items that re-open with a quote span
+            # an earlier item in this turn already opened (paraphrase-level echo).
+            capped_output = dedupe_reasoning_requotes(capped_output)
             if capped_output is not stored_output:
                 message = {**message, 'output': capped_output}
 

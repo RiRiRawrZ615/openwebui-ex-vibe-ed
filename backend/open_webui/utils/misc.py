@@ -1710,3 +1710,72 @@ def stream_chunks_handler(stream: aiohttp.StreamReader):
             yield bytes(buffer)
 
     return yield_safe_stream_chunks()
+
+
+_HEAD_REQUOTE_RE = re.compile(r'"([^"\\\n]{4,300})"')
+
+
+def _reasoning_plain_text(item):
+    """Plain text of an OR-aligned reasoning item (str content or output_text parts)."""
+    t = item.get('content')
+    if isinstance(t, str):
+        return t
+    if isinstance(t, list):
+        parts = [p['text'] for p in t if isinstance(p, dict) and isinstance(p.get('text'), str)]
+        return '\n'.join(parts)
+    return ''
+
+
+def _head_requote_span(text):
+    """First quoted span opened near the head of a reasoning block, else None.
+
+    Only spans whose opening quote sits within the first 80 chars count: the
+    re-orientation loop opens by quoting the user message ('RiRi said "..."'),
+    while mid-text citations of error strings or tool names must not trigger it.
+    """
+    m = _HEAD_REQUOTE_RE.search(text)
+    if m is not None and m.start() <= 80:
+        span = m.group(1)
+        # Code-ish tokens (flags, paths, identifiers) stay out of the key: two
+        # genuine thoughts can both open by quoting the same flag name, and
+        # blanking the second would destroy real information. The re-orientation
+        # loop quotes plain words or plain sentences ('continue', a user
+        # message), never dashed/underscored tokens.
+        if '-' in span or '_' in span:
+            return None
+        return span
+    return None
+
+
+def dedupe_reasoning_requotes(output):
+    """Drop reasoning items that re-open with a quote span an earlier item already opened.
+
+    WHY: chat 9df61b53 (2026-12-13) stored 14 DISTINCT reasoning blocks in one
+    turn, each opening by re-quoting the same user message and re-narrating the
+    plan (all hashes different). Every tool-loop continuation replayed the saved
+    blocks, the model read its own re-orientations back and emitted another one:
+    a paraphrase-level echo the verbatim dedupe in strata's render path cannot
+    catch. Each emission was stored and rendered as its own Thought block, so the
+    user's own message surfaced ~14x inside one turn and kept feeding the loop.
+
+    POLICY: within one output list keep the first occurrence of each head quote
+    span, drop later reasoning items carrying the same span. Deterministic and
+    write-once like cap_output_items_for_storage. Returns the input list
+    unchanged (same object) when nothing was dropped, so callers can use identity
+    to skip work.
+    """
+    if not output or not isinstance(output, list):
+        return output
+    seen = set()
+    kept = []
+    changed = False
+    for item in output:
+        if isinstance(item, dict) and item.get('type') == 'reasoning':
+            span = _head_requote_span(_reasoning_plain_text(item))
+            if span is not None:
+                if span in seen:
+                    changed = True
+                    continue
+                seen.add(span)
+        kept.append(item)
+    return kept if changed else output
