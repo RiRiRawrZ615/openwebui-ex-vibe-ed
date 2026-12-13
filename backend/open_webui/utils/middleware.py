@@ -3232,7 +3232,11 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                 'features.memories',
                 await Config.get('user.permissions'),
             ):
-                form_data = await add_memory_context(request, form_data, user, model)
+                # chat_id lives in this function's metadata, not in the completion body;
+                # without passing it the per-chat memory pin keyed on '' and never armed.
+                form_data = await add_memory_context(
+                    request, form_data, user, model, chat_id=str(metadata.get('chat_id', '') or '')
+                )
 
         if 'web_search' in features and features['web_search'] and await Config.get('web.search.enable'):
             # features is client-supplied; re-check the permission the native FC path enforces.
