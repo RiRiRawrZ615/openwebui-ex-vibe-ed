@@ -152,9 +152,7 @@
 			title={displayItem.token.summary}
 			attributes={displayItem.token.attributes}
 			messageDone={done}
-			{@const singleOpenKey = `reason-${messageId}-${displayItem.token.attributes?.id ?? displayItem.id}`}
-			{@const singleOpenState = (openStates[singleOpenKey] ??= (displayItem.token as OutputDetailToken & { open?: boolean }).open ?? false)}
-			bind:open={openStates[singleOpenKey]}
+			bind:open={openStates[`reason-${messageId}-${displayItem.id}`]}
 			className="mb-1.5"
 			buttonClassName="w-fit py-0.5 text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition"
 			chevronClassName="size-2.5"
@@ -217,9 +215,7 @@
 		title={`Thoughts (${displayItem.tokens.length})`}
 		attributes={null}
 		messageDone={done}
-		{@const groupOpenKey = `group-${messageId}-${displayItem.id}`}
-		{@const groupOpenState = (openStates[groupOpenKey] ??= false)}
-		bind:open={openStates[groupOpenKey]}
+		bind:open={openStates[`group-${messageId}-${displayItem.id}`]}
 		className="mb-1.5"
 		buttonClassName="w-fit py-0.5 text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition"
 		chevronClassName="size-2.5"
@@ -233,9 +229,7 @@
 					title={token.summary}
 					attributes={token.attributes}
 					messageDone={done}
-					{@const thoughtOpenKey = `thought-${messageId}-${displayItem.id}-${token.attributes?.id ?? tokenIndex}`}
-					{@const thoughtOpenState = (openStates[thoughtOpenKey] ??= (token as OutputDetailToken & { open?: boolean }).open ?? false)}
-					bind:open={openStates[thoughtOpenKey]}
+					bind:open={openStates[`thought-${messageId}-${displayItem.id}-${token.attributes?.id ?? tokenIndex}`]}
 					className="w-full"
 					buttonClassName="w-fit py-0.5 text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition"
 					chevronClassName="size-2.5"
