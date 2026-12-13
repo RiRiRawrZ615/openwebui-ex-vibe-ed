@@ -24,22 +24,6 @@ log = logging.getLogger(__name__)
 MEMORY_CONTEXT_OPEN = '<memory_context>'
 MEMORY_CONTEXT_CLOSE = '</memory_context>'
 
-# Per-chat pinning of the rendered recall block (2026-12-13).
-#
-# The block is rebuilt from the live memory rows on every request. Tail insertion (below)
-# keeps the block out of the system prompt, but CONTENT churn still busts the engine's
-# prompt cache: measured 2026-12-08 (update_memory -> next turn re-read 52,241 tokens) and
-# again 2026-12-13 (add_memory mid-turn -> 356,342-token cold read, ~3 minutes, on the next
-# user message). The engine's conversation cache is effectively all-or-nothing per request:
-# a hit restores the whole prefix in 1-2 s, a miss recomputes it at ~1.6-2K tokens/s.
-#
-# Pinning the rendered bytes per chat makes the block stable for the chat's lifetime:
-# memories written mid-chat reach the model through the tool result itself and through
-# search_memories, and are auto-injected from the next chat onward. Keyed by chat_id,
-# process-lifetime, bounded by the number of chats a process sees. A chat with no id,
-# or the first request of a chat, falls through to the live build exactly as before.
-_PINNED_MEMORY_BLOCKS: dict[str, str] = {}
-
 
 def clean_memory_content(content: str | None) -> str:
     value = (content or '').strip()
@@ -456,35 +440,23 @@ async def add_memory_context(request, form_data: dict, user, model: dict | None 
     ]
 
     # Selection by tier, not by slicing a concatenation. See ex_recall for the measurements.
-    #
-    # Per-chat pinning: once a chat has a rendered block, its bytes are frozen for the chat's
-    # lifetime so a memory write mid-chat cannot change the prompt's interior and force a full
-    # cold read on the next turn (see _PINNED_MEMORY_BLOCKS). The pinned path also skips the
-    # per-turn selection work entirely.
-    chat_id = str(form_data.get('chat_id') or (form_data.get('metadata') or {}).get('chat_id') or '')
-    pinned_block = _PINNED_MEMORY_BLOCKS.get(chat_id) if chat_id else None
-    if pinned_block:
-        memory_context = pinned_block
-    else:
-        from open_webui.utils.ex_recall import build as recall_build
+    from open_webui.utils.ex_recall import build as recall_build
 
-        # `all_memories` is already loaded above for the section grouping. Recall needs the raw rows.
-        recall_rows = [
-            {
-                'path': getattr(memory, 'path', None),
-                'content': getattr(memory, 'content', '') or '',
-                'updated_at': getattr(memory, 'updated_at', 0) or 0,
-            }
-            for memory in (all_memories or [])
-        ]
-        recall = recall_build(recall_rows, budget=recall_budget)
-        if not recall.block:
-            return form_data
+    # `all_memories` is already loaded above for the section grouping. Recall needs the raw rows.
+    recall_rows = [
+        {
+            'path': getattr(memory, 'path', None),
+            'content': getattr(memory, 'content', '') or '',
+            'updated_at': getattr(memory, 'updated_at', 0) or 0,
+        }
+        for memory in (all_memories or [])
+    ]
+    recall = recall_build(recall_rows, budget=recall_budget)
+    if not recall.block:
+        return form_data
 
-        rendered = recall.block
-        memory_context = f'{MEMORY_CONTEXT_OPEN}\n{rendered}\n{MEMORY_CONTEXT_CLOSE}'
-        if chat_id:
-            _PINNED_MEMORY_BLOCKS[chat_id] = memory_context
+    rendered = recall.block
+    memory_context = f'{MEMORY_CONTEXT_OPEN}\n{rendered}\n{MEMORY_CONTEXT_CLOSE}'
     # Tail insertion, before the newest user turn. See the note above: a head write here is what made
     # a memory update cost a full cold read on the next turn.
     messages.insert(tail_insert_index(messages), {'role': 'system', 'content': memory_context})
