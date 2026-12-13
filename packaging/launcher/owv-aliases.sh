@@ -16,6 +16,17 @@ OWV_LAUNCHER_DIR="${OWV_LAUNCHER_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && p
 
 shopt -s expand_aliases
 
+# Alias-collision guard, the same principle the user-side owv.aliases file carries: an alias
+# expands at PARSE time inside a sourced file, so a name defined here that is already an alias
+# (or is about to be defined as a function by another rc file) can abort the whole source with
+# "syntax error near unexpected token `('" and silently kill every definition after it. Observed
+# 2026-12-13 on lp10, where this file's owv-status alias broke a user v1 aliases file that
+# defines owv-status() {}. Unalias every name this file defines BEFORE defining it, so this file
+# wins cleanly in every shell context, whether or not another alias set is present.
+for _owv_pkg_guard in launch-owv owv owv-tmux kill-owv owv-kill kill-owv-dirty kill-owv-ui restart-owv owv-status log-owv tail-eng tail-owv; do
+  unalias "$_owv_pkg_guard" 2>/dev/null || true
+done
+
 # start
 alias launch-owv="bash $OWV_LAUNCHER_DIR/owv.sh"
 alias owv="bash $OWV_LAUNCHER_DIR/owv.sh"
