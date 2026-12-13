@@ -16,7 +16,7 @@ from open_webui.models.groups import Groups
 from open_webui.models.tool_history import ToolHistories, ToolHistory, tool_snapshot
 from open_webui.models.users import UserResponse, Users
 from open_webui.utils.valves import decrypt_valves, encrypt_valves, validate_valves
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import BigInteger, Boolean, Column, String, Text, delete, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -62,6 +62,15 @@ class ToolModel(BaseModel):
 
     updated_at: int  # timestamp in epoch
     created_at: int  # timestamp in epoch
+
+    @field_validator("updated_at", "created_at", mode="before")
+    @classmethod
+    def _coerce_ts(cls, v):
+        # Legacy/malformed rows carry NULL timestamps (Vik's machine, 12-14:
+        # '2 validation errors for ToolModel ... int_type' at startup, which
+        # takes the whole app down). Coerce None to now() the same way
+        # SkillModel coerces NULL data.
+        return int(time.time()) if v is None else v
 
     model_config = ConfigDict(from_attributes=True)  # enables ORM mapping
 
