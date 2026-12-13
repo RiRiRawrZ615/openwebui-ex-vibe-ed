@@ -21,7 +21,7 @@ depends=('bash' 'python' 'tmux' 'curl')
 makedepends=('nodejs' 'npm')
 options=('!debug' '!strip')
 source=("$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('6845b036204573b1df25303f4cb1986b17d7846bea2bb50b1ad3d7f181a771ca')
+sha256sums=('1df14a863bd1f1ba25149031b893b42846cbd81d6194327576f0ee29de06897e')
 
 build() {
   cd "$srcdir/openwebui-ex-vibe-ed-$pkgver"
