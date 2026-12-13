@@ -260,7 +260,11 @@ def run_ssh(self, target: str, command: str) -> str:
     local_err = _local_ssh_target_error(target)
     if local_err:
         return local_err
-    return self._run_ssh_impl(target, command)
+    # Delegate to the class instance like every other module wrapper here. The rename on
+    # 2026-12-13 pasted the class-method body into this wrapper, leaving a self._run_ssh_impl
+    # call that can never bind: the registry resolves tools through the Tools instance, but a
+    # caller reaching this module-level function would die on the unbound self.
+    return _builtin_tools.run_ssh(target=target, command=command)
 
 def _run_ssh_impl(self, target: str, command: str) -> str:
     """Run a shell command on a remote machine over SSH (key auth).

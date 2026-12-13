@@ -617,7 +617,9 @@ def run_ssh(self, target: str, command: str, sudo: bool=False, confirm: bool=Fal
     local_err = _local_ssh_target_error(target)
     if local_err:
         return local_err
-    return self._run_ssh_impl(target, command, sudo, confirm)
+    # Delegate to the class instance like every other module wrapper here; the 2026-12-13
+    # rename pasted the class-method body in, leaving an unbindable self._run_ssh_impl call.
+    return _builtin_tools.run_ssh(target=target, command=command, sudo=sudo, confirm=confirm)
 
 def _run_ssh_impl(self, target: str, command: str, sudo: bool=False, confirm: bool=False) -> str:
     """Run a shell command on a fleet machine over SSH (shared key, no interactive password).
