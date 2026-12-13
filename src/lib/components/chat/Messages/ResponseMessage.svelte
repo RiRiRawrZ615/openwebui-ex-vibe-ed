@@ -896,18 +896,20 @@
 
 		<div class="flex-auto w-0 pl-1 relative">
 			{#if !compactPreview}
-				<Name>
+				<div class="flex items-center gap-1.5">
 					<img
-						src={`${WEBUI_BASE_URL}/static/favicon.png`}
+						src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${model?.id ?? message.model}`}
 						alt=""
-						class="size-5 rounded-md object-cover mr-1.5 inline-block align-middle"
+						class="size-5 rounded-md object-cover shrink-0"
 					/>
-					<Tooltip content={localizedModelName} placement="top-start">
+					<Name>
+						<Tooltip content={localizedModelName} placement="top-start">
 						<span id="response-message-model-name" class="line-clamp-1 text-black dark:text-white">
 							{localizedModelName}
 						</span>
 					</Tooltip>
-				</Name>
+					</Name>
+				</div>
 			{/if}
 
 			{#if message.contextSummary && !compactionStatus}
@@ -1058,7 +1060,7 @@
 
 						<div
 							bind:this={contentContainerElement}
-							class="w-full flex flex-col relative {edit ? 'hidden' : ''} {hasResponseContent && !edit ? 'rounded-3xl bg-gray-200 dark:bg-black/20 px-3 py-2' : ''}"
+							class="w-full flex flex-col relative {edit ? 'hidden' : ''}"
 							id="response-content-container"
 						>
 							{#if hasResponseContent && message.error !== true}
