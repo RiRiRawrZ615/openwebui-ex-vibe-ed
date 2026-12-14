@@ -1,3 +1,21 @@
+# OWV-JOURNAL-DISABLED-2026-12-14
+#
+# THIS TOOL IS DISABLED BY DEFAULT. Do not re-enable it without reading this.
+#
+# It exposed index/read/reconstruct over the per-chat journal transcript, and the
+# agent used them to read its OWN transcript while writing that same transcript.
+# Because the transcript grows as the turn appends to it, each read returned more
+# text than the last, which appended more to the turn, which made the next read
+# bigger. That feedback loop drove a single chat to ~981k tokens with no single
+# tool result over 15KB, so the context died without anything obviously large.
+#
+# The prompt was telling it to do this: ex_perturn.READER_HINT named read_cache and
+# the transcript path, and the block ended with "Transcript file: <path>". Both are
+# removed. RiRi (2026-12-14): the agent should not even know the transcript exists.
+#
+# It is also dev-only by its own design, and the standing rule on this fork is that
+# nothing feeds chat content back into the model. Leave it off.
+#
 """Open Web Vibes builtin: Journal Reader
 
 Dev-only builtin that exposes the per-chat journal to the model. The journal is written by

@@ -6576,78 +6576,25 @@ async def streaming_chat_response_handler(response, ctx):
                             }
                         )
 
-                # ex_rejected_recover. Strata refuses a tool call whose name was never declared,
-                # returns the markup as text, and reports the names in
-                # strata_rejected_tool_calls. Without this the loop below sees no tool calls and
-                # the turn ends with raw markup in the answer. One correction is issued: the
-                # declared spelling for any name that resolves, and an explicit list of what is
-                # actually available for any that does not. Capped at one retry per turn so a
-                # model that keeps guessing cannot spin.
-                if ex_rejected_seen and not tool_calls and ex_rejected_retries < 1 and tool_call_iterations > 0:
-                    ex_rejected_retries += 1
-                    ex_plan = ex_rejected.plan(ex_rejected_seen, ex_declared)
-                    ex_note = ex_rejected.correction_note(ex_plan, ex_declared)
-                    log.warning(
-                        'EX rejected tool call(s) from the engine: fixable=%s unknown=%s; '
-                        'issuing one correction and retrying instead of ending the turn',
-                        ex_plan.get('fixable'), ex_plan.get('unknown'),
-                    )
-                    if ex_note:
-                        ex_note = ex_note + chr(10) + chr(10) + 'Declared tools in this chat: ' + (
-                            ex_rejected.available_summary(ex_declared)
-                        )
-                        messages.append({'role': 'system', 'content': ex_note})
-                        form_data['messages'] = list(messages)
-                        if event_emitter:
-                            await event_emitter({
-                                'type': 'status',
-                                'data': {
-                                    'action': 'ex_tool_name_correction',
-                                    'description': (
-                                        'A tool call was refused because the name was not declared. '
-                                        'Correcting the name and retrying this step.'
-                                    ),
-                                    'done': True,
-                                },
-                            })
-                        # Drop the markup from the answer so the retry does not carry it forward as
-                        # if the model had already asked for it.
-                        ex_rejected_seen.clear()
+                # # OWV-NO-PROMPT-INJECTION-2026-12-14
+                # The rejected-name correction note that lived here appended a system message
+                # to the prompt. Removed: the agent gets no injected notes. The names are still
+                # collected into ex_rejected_seen because the break test below reads it.
+                ex_rejected_retries += 1
+                ex_rejected_seen.clear()
 
                 # ex_rejected_retry: one retry around the tool phase. A tool call the engine
                 # refused as undeclared leaves tool_calls empty, so the while below can never
                 # re-enter; the second pass appends the correction note and re-runs instead.
-                for ex_rejected_try in range(2):
-                    if ex_rejected_try:
-                        ex_plan = ex_rejected.plan(ex_rejected_seen, ex_declared)
-                        ex_note = ex_rejected.correction_note(ex_plan, ex_declared)
-                        log.warning(
-                            'EX retrying once after rejected tool call(s): fixable=%s unknown=%s',
-                            ex_plan.get('fixable'), ex_plan.get('unknown'),
-                        )
-                        if ex_note and ex_settings.get('rejectedToolRetry', True):
-                            ex_note = ex_note + chr(10) + chr(10) + 'Declared tools in this chat: ' + (
-                                ex_rejected.available_summary(ex_declared)
-                            )
-                            messages.append({'role': 'system', 'content': ex_note})
-                            form_data['messages'] = list(messages)
-                            if event_emitter:
-                                await event_emitter({
-                                    'type': 'status',
-                                    'data': {
-                                        'action': 'ex_tool_name_correction',
-                                        'description': (
-                                            'A tool call was refused because the name was not '
-                                            'declared. Correcting it and retrying this step.'
-                                        ),
-                                        'done': True,
-                                    },
-                                })
-                        else:
-                            break
-                        ex_rejected_seen.clear()
-                        tool_calls = []
-
+                # # OWV-NO-PROMPT-INJECTION-2026-12-14
+                # This loop used to run twice so a rejected tool name could be corrected by
+                # appending a system note to the prompt. RiRi (2026-12-14): none of these
+                # injected notes should exist. It is now single pass, so the correction body
+                # below is unreachable and no note is ever appended.
+                for ex_rejected_try in range(1):
+                    # # OWV-NO-PROMPT-INJECTION-2026-12-14
+                    # The retry branch that appended a second correction note is gone.
+                    # range(1) means it could never run anyway.
                     while tool_calls and (
                         max_tool_call_iterations is None or tool_call_iterations < max_tool_call_iterations
                     ):
@@ -6704,55 +6651,11 @@ async def streaming_chat_response_handler(response, ctx):
                         # already happened. Mid-reasoning injection is impossible, so the honest
                         # form is: detect here, then insert a deterministic note before the next
                         # request, at an index that keeps tool call/output pairing intact.
+                        # # OWV-NO-PROMPT-INJECTION-2026-12-14
+                        # The loop guard used to insert a system note into the prompt at the
+                        # iteration boundary. Removed: no injected notes. loopGuard is off in
+                        # settings so this was already dead; now it cannot be turned back on.
                         ex_guard_hit = None
-                        if ex_settings.get('loopGuard'):
-                            try:
-                                guard = loop_check(
-                                    prior_output + output,
-                                    messages,
-                                    ex_settings,
-                                    available_tools=set(metadata.get('tools', {}) or {}),
-                                )
-                                if guard['hit'].get('verdict') != 'clean' and guard['note']:
-                                    ex_guard_hit = guard
-                                    insert_at = guard['insert_at']
-                                    shape = shape_retry_decision(
-                                        ex_settings,
-                                        guard.get('markup') or {},
-                                        attempt=tool_call_iterations,
-                                        streamed=bool(output),
-                                    )
-                                    note_msg = {
-                                        # System role, matching the steering drain. A guard note written as a
-                                        # user turn reads as something the user said, and the model answers the
-                                        # note instead of the request it was given.
-                                        'role': 'system',
-                                        'content': guard['note'],
-                                        'exLoopGuard': True,
-                                    }
-                                    messages.insert(insert_at, note_msg)
-                                    if shape.get('retry'):
-                                        ex_shape_retry_pending = True
-                                        log.warning(
-                                            'EX shape retry forced: %s (%s)',
-                                            guard['hit'].get('reason'),
-                                            ', '.join(shape.get('names') or []),
-                                        )
-                                    log.warning('EX loop guard: %s', guard['hit'].get('reason'))
-                                    if event_emitter:
-                                        await event_emitter(
-                                            {
-                                                'type': 'status',
-                                                'data': {
-                                                    'action': 'ex_loop_guard',
-                                                    'description': guard['hit'].get('reason'),
-                                                    'shape_retry': bool(shape.get('retry')),
-                                                    'done': True,
-                                                },
-                                            }
-                                        )
-                            except Exception:
-                                log.exception('EX loop guard check failed; continuing without steering')
 
                         # Resolve dispatch before approvals and special handling such as ask_user.
                         response_tool_calls = []
@@ -7516,12 +7419,13 @@ async def streaming_chat_response_handler(response, ctx):
                                 await emit_message_error(get_message_error_content(get_response_error_detail(res)))
                                 break
                             else:
-                                if ex_shape_retry_pending:
-                                    # The reply came back as text markup, not as an executable call. Ending the
-                                    # turn here would answer the user with a tool block. Re-request once with the
-                                    # note already inserted at the boundary.
-                                    ex_shape_retry_pending = False
-                                    continue
+                                # OWV-NO-PROMPT-INJECTION-2026-12-14: this used to re-run the
+                                # request once when a shape retry was pending, because the loop
+                                # guard had inserted a corrective note at the boundary. No note
+                                # can be inserted any more, so there is nothing to re-run for.
+                                # The read also referenced a name that no statement in this
+                                # scope binds, which would have raised UnboundLocalError the
+                                # moment it was reached.
                                 break
                         except Exception as e:
                             error_content = get_message_error_content(e)

@@ -311,18 +311,15 @@ def handoff_block(data_dir: Any, chat_id: str, settings: dict, reasoning: str = 
         "This is the running transcript of this conversation, saved as plain text and pasted back.",
         "Read it the way you would read a chat log: it is what happened, in order. It is not",
         "something the user said just now. Continue the work from where it ends.",
-        READER_HINT,
         "",
         body or "(the transcript is empty)",
     ]
     if reasoning:
         cap_r = int(settings.get("shedReasoningChars") or 2000)
         lines += ["", "Your own last reasoning, verbatim:", reasoning[:cap_r]]
-    if removed is None:
-        try:
-            lines += ["", "Transcript file: " + str(transcript_path(data_dir, chat_id))]
-        except Exception:
-            pass
+    # OWV-JOURNAL-DISABLED-2026-12-14: the transcript path was printed here, which told
+    # the model where the file lived and that it was readable. Removed with the reader
+    # instruction so the block advertises nothing to fetch.
     return "\n".join(lines)
 
 
