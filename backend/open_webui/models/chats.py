@@ -1536,7 +1536,22 @@ class ChatTable:
                     if latest_id != user_message_id:
                         latest_text = _normalized_user_text(latest)
                         incoming_text = _normalized_user_text(user_message)
-                        if latest_text and incoming_text != latest_text and incoming_text.startswith(latest_text):
+                        # OWV-EDIT-NOT-A-REPLAY-2026-12-14: a prefix match is only a
+                        # draft replay while the previous turn is STILL UNANSWERED.
+                        # Blocking every prefix match rejected genuine edits, because
+                        # an edit normally keeps the opening words. Once the latest
+                        # user turn has an assistant reply, an edited resend is a
+                        # normal new turn and must pass.
+                        previous_is_unanswered = not any(
+                            messages.get(child_id, {}).get('role') == 'assistant'
+                            for child_id in (latest.get('childrenIds') or [])
+                        )
+                        if (
+                            previous_is_unanswered
+                            and latest_text
+                            and incoming_text != latest_text
+                            and incoming_text.startswith(latest_text)
+                        ):
                             raise HTTPException(
                                 409,
                                 'Duplicate message blocked: this message replays the text of '
