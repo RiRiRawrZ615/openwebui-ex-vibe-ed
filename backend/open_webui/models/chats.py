@@ -1730,7 +1730,44 @@ class ChatTable:
                 flag_modified(chat_item, 'chat')
                 chat_item.updated_at = int(time.time())
 
-                updated_chat = ChatModel.model_validate(chat_item)
+                # OWV-DELETE-RETURNS-ROWS-2026-12-14: the object validated below used to
+                # carry NO history, because _without_history strips it. The route returns
+                # this model, so the client received a chat with zero messages and a
+                # currentId of None while the rows were perfectly intact: the UI showed a
+                # spinner and the history looked deleted until a refresh. Rebuild the
+                # returned history from the rows inside this same transaction.
+                # OWV-DELETE-GRAPH-NOT-REREAD-2026-12-14: do NOT re-read the rows here.
+                # get_messages_map_by_chat_id selects through this session, and
+                # SQLAlchemy's identity map keeps returning the instances a bulk DELETE
+                # already removed, so a re-read inside the transaction reported deleted
+                # messages as surviving (measured: 2 rows in the db, 4 in the response).
+                # A second connection is not an option either: the earlier incident note
+                # records that it deadlocks against this write transaction.
+                # The graph delete_message_from_history just mutated IS the post-delete
+                # truth, so use it directly.
+                surviving = (history.get('messages') or {}) or None
+                if surviving:
+                    if chat_item.current_message_id not in surviving:
+                        # Keep the pointer on a real message so the UI can resolve it.
+                        chat_item.current_message_id = self._last_descendant_id(
+                            surviving, chat_item.current_message_id
+                        ) or next(
+                            (mid for mid, m in surviving.items() if m.get('parentId') is None),
+                            next(iter(surviving)),
+                        )
+                    updated_chat = ChatModel.model_validate(chat_item).model_copy(
+                        update={
+                            'chat': {
+                                **(chat_item.chat or {}),
+                                'history': {
+                                    'messages': surviving,
+                                    'currentId': chat_item.current_message_id,
+                                },
+                            }
+                        }
+                    )
+                else:
+                    updated_chat = ChatModel.model_validate(chat_item)
 
             return updated_chat
         except Exception:
