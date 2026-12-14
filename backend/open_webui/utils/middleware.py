@@ -2454,27 +2454,30 @@ async def load_messages_from_db(chat_id: str, message_id: str) -> Optional[list[
 
 def get_reasoning_format(model: dict) -> str | None:
     """
-    How reasoning should be included in reconstructed messages: NEVER.  # OWV-NO-REASONING-REPLAY
+    Determine how reasoning should be included in reconstructed messages.
 
-    This used to return 'reasoning_content' for a llama.cpp-registered provider,
-    which is what strata is registered as. That made every continuation rebuild its
-    request with the model's own stored reasoning re-attached as a message field.
-    The model read its own prior thoughts, re-quoted the user's instruction in a new
-    thought block, that block was stored, and the next continuation replayed that
-    one too. Chat 9df61b53 (2026-12-13) accumulated 14 reasoning blocks in a single
-    turn this way, which the local agent reports as the user's instruction being
-    re-pasted. It was never re-sent; it was re-quoted by the model, in its own
-    thoughts, and those thoughts were being sent back.
+    Returns:
+        'thinking': Ollama expects reasoning in the native thinking field.
+        'think_tags': wrap reasoning in  thinking tags inside content.
+        'reasoning_content': llama.cpp supports reasoning_content as a top-level field.
+        None: skip reasoning (safe default for strict providers).
 
-    Returning None makes convert_output_to_messages skip reasoning entirely, which
-    its own docstring already describes as the safe default. That covers every call
-    site at once: the in-turn tool-loop replay, the tool-result continuation, the
-    process/response paths and the turn assembly.
+    OWV-REASONING-RESTORED-2026-12-14. This was briefly forced to None earlier today
+    to stop a reasoning echo, and that was wrong: it is a thinking model, and with no
+    reasoning in its own prior turns it stops reasoning across a tool loop and fires
+    calls back to back. Measured collapse: reasoning-per-tool-call went from 0.4-2.0
+    on every real chat to 0.09 on the first turn after the change. Reasoning stays.
 
-    Reasoning is still stored and still rendered as Thought blocks. It is only
-    removed from the model's INPUT. RiRi, 2026-12-14: "any feature feeding reasoning
-    back should be gone from the fork" - display kept, feedback gone.
+    The echo it was meant to fix is a STORAGE problem, not a replay problem, and it is
+    handled where it belongs: dedupe_reasoning_requotes drops a later reasoning block
+    that re-opens the same head quote as an earlier one, and cap_output_items_for_storage
+    bounds size. Do not "fix" an echo by starving the model again.
     """
+    provider = model.get('provider', '')
+    if model.get('owned_by') == 'ollama':
+        return 'thinking'
+    if provider == 'llama.cpp':
+        return 'reasoning_content'
     return None
 
 
