@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- Fork section. Entries below this marker describe upstream Open WebUI, not this build. -->
 
+## [1.2.9] - 2026-12-14
+
+The late-night integrity release: the last three harness lies are dead. An empty turn is empty,
+a delete tells the truth about what survived, and an edited resend is no longer mistaken for a
+replayed draft.
+
+### Fixed
+
+- **A reasoning-only turn is an empty turn, and a cancel shows nothing** (commit a7c685f45): the
+  shell guard now JSON-decodes message content before judging emptiness, because an empty answer
+  stores as the two-character `""` text the old raw-string check read as non-empty; turns where
+  the model only thought are treated as empty, and cancel write-back no longer stamps a
+  `[no content]` marker, so a cancelled turn leaves no blank bubble on the live client.
+- **Deleting a message returns the surviving chain** (commit 17ff4335f): DELETE answered 200 with
+  empty history and a null currentId while the rows survived, and the UI spun until a manual
+  refresh. The response is now built from the post-delete graph instead of a re-read, because the
+  SQLAlchemy identity map returns deleted instances in-session (measured 4 keys vs 2 rows).
+- **An edited resend is not a draft replay** (commit 661e5ef3a): the duplicate guard blocked
+  legitimate edited resends after a completed reply. A resend counts as a replay only while the
+  newest user turn is still unanswered; edited messages after a completed reply pass (4/4 live
+  cases verified).
+
+### Packaging
+
+- PKGBUILD checksum for the v1.2.8 tag tarball (commit 2853e977b), keeping the AUR-style source
+  package buildable against the checksummed tarball GitHub serves.
+
 ## [1.2.8] - 2026-12-14
 
 The reasoning-integrity and prompt-injection purge release. The ex features that fed the model its
