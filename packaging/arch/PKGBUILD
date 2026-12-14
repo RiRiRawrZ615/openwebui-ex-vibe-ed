@@ -11,7 +11,7 @@
 # against the local interpreter (Arch's python ships venv/ensurepip, so no python-pip package is
 # needed as a dependency).
 pkgname=openwebvibes
-pkgver=1.2.8
+pkgver=1.2.9
 pkgrel=1
 pkgdesc="Open Web Vibes: a personal Open WebUI fork with proportional context management, per-chat retrieval memory, a theme engine, and fleet launcher scripts"
 arch=('any')
