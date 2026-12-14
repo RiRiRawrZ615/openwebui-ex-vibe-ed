@@ -5,6 +5,7 @@ from collections import Counter
 from contextlib import nullcontext
 from datetime import datetime, timedelta
 from pathlib import Path
+import json
 from typing import Any, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -76,21 +77,65 @@ def _date_key(timestamp: int, tz: ZoneInfo) -> str:
 EMPTY_ASSISTANT_CONTENT = '[no content]'
 
 
+# OWV-REASONING-ONLY-SHELL-2026-12-14
+SPEAKING_ITEM_TYPES = ('message', 'function_call')
+
+
+def _output_has_a_speaking_item(output: Any) -> bool:
+    """True when the output items contain an actual message or a tool call.
+
+    Reasoning items deliberately do NOT count. A reasoning item is the model's
+    scratchpad, not its answer, so a row holding only reasoning is an empty turn
+    even though the output column is large.
+    """
+    if not isinstance(output, (list, tuple)):
+        return False
+    for item in output:
+        if isinstance(item, dict) and item.get('type') in SPEAKING_ITEM_TYPES:
+            return True
+    return False
+
+
 def _shell_guard_content(role: str, done: Any, content: Any, output: Any) -> Any:
     """Return EMPTY_ASSISTANT_CONTENT when the message would persist as an empty
     done assistant shell; content unchanged otherwise. In-progress saves
-    (done=False) and messages with any content or output items pass through."""
+    (done=False) and messages with any content pass through.
+
+    OWV-REASONING-ONLY-SHELL-2026-12-14. The old test was "content empty AND output
+    empty", which let a REASONING-ONLY row through: content '""' with output holding
+    just reasoning items. That row then emitted an empty assistant message into the
+    prompt, orphaned the tool results that belonged to it, and those results were
+    re-emitted on the next continuation so the model read its own history twice.
+    Chat 4e8ffd8c expanded 12 rows into a 227-message prompt with 63 duplicated tool
+    results this way. A reasoning-only turn is now treated as empty, because
+    reasoning cannot stand in for an answer.
+    """
     if role != 'assistant' or not done:
         return content
+    # OWV-SHELL-JSON-DECODE-2026-12-14: content arrives JSON-encoded, so an empty
+    # answer is the two-character text '""' and length 2, not ''. Three rows in chat
+    # 4e8ffd8c sat in exactly that state holding 10KB of reasoning each. Decode a
+    # JSON string before judging emptiness, or the guard never fires.
+    probe = content
+    if isinstance(probe, str):
+        stripped = probe.strip()
+        if stripped[:1] in ('"', '[', '{'):
+            try:
+                probe = json.loads(stripped)
+            except Exception:
+                probe = content
     content_empty = (
-        content is None
-        or (isinstance(content, str) and not content.strip())
-        or (isinstance(content, (list, dict, tuple)) and not content)
+        probe is None
+        or (isinstance(probe, str) and not probe.strip())
+        or (isinstance(probe, (list, dict, tuple)) and not probe)
     )
-    output_empty = output is None or (isinstance(output, (list, dict, tuple)) and not output)
-    if content_empty and output_empty:
-        return EMPTY_ASSISTANT_CONTENT
-    return content
+    if not content_empty:
+        return content
+    # Content is empty. The turn is still real if it carries a message item or a
+    # tool call; reasoning alone is not enough.
+    if _output_has_a_speaking_item(output):
+        return content
+    return EMPTY_ASSISTANT_CONTENT
 
 
 def get_usage(data: dict) -> Optional[dict]:

@@ -1651,7 +1651,9 @@
 								// Empty-shell hack: a cancelled turn with nothing streamed must not
 								// leave a blank bubble; mark it so the turn reads as 'produced
 								// nothing'. The backend persists the same marker. 2026-12-14.
-								markEmptyAssistant(child);
+								// OWV-CANCEL-SHOWS-NOTHING-2026-12-14: a cancelled turn
+								// shows nothing. The marker is for accidental empty turns
+								// only, and this branch is a deliberate stop.
 								history.messages[messageId] = child;
 							}
 							clearContextCompaction(messageId);
@@ -5018,7 +5020,8 @@
 					const child = history.messages[messageId];
 					if (child) {
 						child.done = true;
-						markEmptyAssistant(child);
+						// OWV-CANCEL-SHOWS-NOTHING-2026-12-14: user pressed stop, so
+						// leave the bubble empty rather than writing a marker.
 						history.messages[messageId] = child;
 					}
 					clearContextCompaction(messageId);
