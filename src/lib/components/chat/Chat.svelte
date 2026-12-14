@@ -1643,16 +1643,27 @@
 						// The turn finished without an error, so any accumulated failure count for this
 						// message is spent. Without this reset, an occasional error across a long session
 						// would eventually trip the three-strike limit and stop auto-continue silently.
-						clearFailureState(event.message_id);
 						// Set all response messages to done
 						for (const messageId of history.messages[message.parentId].childrenIds) {
-							history.messages[messageId].done = true;
+							const child = history.messages[messageId];
+							if (child) {
+								child.done = true;
+								// Empty-shell hack: a cancelled turn with nothing streamed must not
+								// leave a blank bubble; mark it so the turn reads as 'produced
+								// nothing'. The backend persists the same marker. 2026-12-14.
+								markEmptyAssistant(child);
+								history.messages[messageId] = child;
+							}
 							clearContextCompaction(messageId);
 						}
 						message.done = true;
+						markEmptyAssistant(message);
+						history = history;
 						await processNextInQueue($chatId);
 					} else {
 						message.done = true;
+						markEmptyAssistant(message);
+						history = history;
 					}
 				} else if (type === 'chat:message:delta' || type === 'message') {
 					// Stop authority: a finished message never grows; late deltas are dropped.
@@ -3264,6 +3275,14 @@
 
 	let processingQueueChats = new Set<string>();
 
+	// Queue duplicate guard: identical trimmed text already parked for this chat. Used by
+	// submitHandler so a double-tap cannot stack the same user turn twice; the flush would
+	// otherwise re-broadcast it as a new message with a fresh id. 2026-12-14.
+	const promptAlreadyQueued = (chatId: string, userPrompt: string) =>
+		($chatRequestQueues[chatId] ?? []).some(
+			(item) => String(item?.prompt ?? '').trim() === String(userPrompt ?? '').trim()
+		);
+
 	const processNextInQueue = async (targetChatId: string) => {
 		if (processingQueueChats.has(targetChatId) || targetChatId !== $chatId) return;
 
@@ -3293,6 +3312,24 @@
 		try {
 			const combinedPrompt = queuedMessages.map((m) => m.prompt).join('\n\n');
 			const combinedFiles = queuedMessages.flatMap((m) => m.files);
+
+			// Replay drop: the queue is about to re-send text that already exists as this
+			// chat's most recent user message (a send parked while a turn was active, the
+			// first copy already went out, and this flush would re-broadcast the turn).
+			// Drop it instead of submitting. The backend insert guard is the hard stop;
+			// this saves the wasted request. 2026-12-14.
+			const lastUserMessage = Object.values(history?.messages ?? {})
+				.filter((message: any) => message?.role === 'user')
+				.sort((a: any, b: any) => (a?.timestamp ?? 0) - (b?.timestamp ?? 0))
+				.at(-1);
+			if (lastUserMessage && String(lastUserMessage.content ?? '').trim() === combinedPrompt.trim()) {
+				console.warn('queue replay dropped: prompt already sent as the latest user message');
+				chatRequestQueues.update((q) => ({
+					...q,
+					[targetChatId]: (q[targetChatId] ?? []).filter((m) => !queuedMessageIds.has(m.id))
+				}));
+				return;
+			}
 
 			chatRequestQueues.update((q) => ({
 				...q,
@@ -4224,6 +4261,14 @@
 			(files.length > 0 && files.some((file) => ['uploading', 'error'].includes(file.status)))
 		) {
 			if (bridgeRequest) return { status: 'deferred' };
+			if (promptAlreadyQueued($chatId, userPrompt)) {
+				// Identical text already parked: a second send must not stack a duplicate
+				// turn that the flush would later re-broadcast. 2026-12-14.
+				messageInput?.setText('');
+				prompt = '';
+				files = [];
+				return { status: 'rejected' };
+			}
 			chatRequestQueues.update((q) => ({
 				...q,
 				[$chatId]: [...(q[$chatId] ?? []), { id: uuidv4(), prompt: userPrompt, files }]
@@ -4247,6 +4292,15 @@
 			if (bridgeRequest) return { status: 'deferred' };
 			if ($settings?.enableMessageQueue ?? true) {
 				// Enqueue the request
+				if (promptAlreadyQueued($chatId, userPrompt)) {
+					// Double-tap or retried submit: the identical prompt is already parked
+					// in this chat's queue. Stacking it would re-broadcast the same user
+					// turn with a fresh id when the queue flushes. 2026-12-14.
+					messageInput?.setText('');
+					prompt = '';
+					files = [];
+					return { status: 'rejected' };
+				}
 				const _files = structuredClone(files);
 				chatRequestQueues.update((q) => ({
 					...q,
@@ -4843,141 +4897,8 @@
 		history.messages[responseMessage.id] = responseMessage;
 		if (!responseFailed) toast.error(errorMessage);
 
-		// Auto-continue. A turn that ended in an error is not a finished turn, so this presses
-		// the same button the user would press: Continue, on this message.
-		//
-		// The guard is what makes it safe. Retrying a broken request forever is worse than
-		// stopping, so failures are counted per message and cleared the moment a turn produces
-		// content or completes normally. Three failures that arrive faster than the backoff
-		// window mean the request itself is broken, not slow, and the loop stops there.
-		scheduleAutoContinue(responseMessage, errorMessage);
 	};
 
-	// Per-message failure tracking. Cleared on any successful content, so a long session that
-	// errors once an hour never accumulates toward the limit.
-	const exFailureState = new Map<string, { count: number; lastAt: number; timer?: any }>();
-	const EX_INSTANT_WINDOW_MS = 4000;
-	const EX_MAX_INSTANT_FAILURES = 3;
-	// Lifetime retry budget per message id. Unlike exFailureState this is never reset by a
-	// partial success, so it is the hard stop for retry storms. 2026-12-12.
-	const exRetryTotals = new Map<string, number>();
-	const EX_MAX_TOTAL_RETRIES = 3;
-	const EX_PERMANENT_ERROR =
-		/could not be read|cannot read the image|Incorrect padding|exceeds the context window|invalid request|leaves no room to answer/i;
-
-	const clearFailureState = (messageId: string) => {
-		const state = exFailureState.get(messageId);
-		if (state?.timer) clearTimeout(state.timer);
-		exFailureState.delete(messageId);
-	};
-
-	// Stock Open WebUI leaves the last turn's error attached to its message. Nothing removes it
-	// when the user acts on that turn again, so the banner outlives the failure that caused it:
-	// press Continue and the error stays on screen through the whole resumed reply, send a new
-	// message and it stays above the new turn. Continue and Submit both mean "this turn is not
-	// finished", which is exactly what makes the banner stale, so it is dropped here.
-	//
-	// The cleared history is saved before the caller changes any other state. The backend merges
-	// an incoming history over the stored one and prefers the stored message while either copy is
-	// not done, so a save issued after done is set to false would let the old error come back.
-	const dismissStaleError = async (messageId: string | null | undefined) => {
-		if (!messageId) return false;
-
-		const target = history.messages[messageId];
-		if (!target?.error) return false;
-
-		const cleared = { ...target };
-		delete cleared.error;
-		history.messages[messageId] = cleared;
-		history = history;
-
-		// A manual action supersedes any queued auto-continue for this message. Without this the
-		// pending timer fires during the resumed turn and sends the request a second time.
-		clearFailureState(messageId);
-
-		// A turn that failed before a chat row existed has nothing persisted to correct, and the
-		// save helper is only valid against a real chat id.
-		if ($chatId && !$temporaryChatEnabled) {
-			await saveChatHandler($chatId, history).catch((error) => {
-				console.warn(`could not persist cleared error for ${messageId}: ${error}`);
-			});
-		}
-
-		return true;
-	};
-
-	const scheduleAutoContinue = (responseMessage, errorMessage: string) => {
-		if (!$settings) return;
-		const ex = resolveExSettings($settings);
-		// autoRetry is THE switch for this path (2026-12-12): resumeOnCrash used to also
-		// enable it, so turning the GUI's auto-retry off while resume-on-crash stayed on
-		// changed nothing and the retry storm continued. resumeOnCrash governs the backend
-		// crash checkpoint, not this client-side error continue.
-		if (!ex.autoRetry) return;
-
-		const id = responseMessage.id;
-
-		// Permanent failures never heal by repeating: an unreadable image, a base64 payload
-		// with bad padding, or a prompt that exceeds the window fails identically forever.
-		// The old code re-sent them until the instant-window counter happened to reset,
-		// which is how one poisoned image produced a ~220-request storm.
-		if (EX_PERMANENT_ERROR.test(errorMessage ?? '')) {
-			console.warn(`auto-continue skipped for ${id}: permanent error`);
-			toast.error('Automatic retry skipped: this error will not change if the request is repeated.');
-			return;
-		}
-
-		// Hard total cap per message. The instant-failure counter resets whenever a turn
-		// produces any content, so a flapping failure could retry forever; this one never
-		// resets and stops the storm even when every attempt partially succeeds.
-		const total = (exRetryTotals.get(id) ?? 0) + 1;
-		if (total > EX_MAX_TOTAL_RETRIES) {
-			console.warn(`auto-continue stopped for ${id}: ${total} total failures`);
-			toast.error('Automatic retry stopped after three total failures. Not retrying.');
-			return;
-		}
-		exRetryTotals.set(id, total);
-
-		const now = Date.now();
-		const previous = exFailureState.get(id);
-		const recent = previous && now - previous.lastAt < EX_INSTANT_WINDOW_MS ? previous.count : 0;
-		const count = recent + 1;
-
-		if (count > EX_MAX_INSTANT_FAILURES) {
-			console.warn(
-				`auto-continue stopped for ${id}: ${count} failures inside ${EX_INSTANT_WINDOW_MS}ms`
-			);
-			toast.error('Automatic retry stopped after three immediate failures. Not retrying.');
-			exFailureState.delete(id);
-			return;
-		}
-
-		// Backoff grows with consecutive failures, so a provider that is rate limiting gets
-		// breathing room instead of three requests in one second.
-		const delay = Math.min(8000, 500 * 2 ** (count - 1));
-		const timer = setTimeout(async () => {
-			const current = history.messages[id];
-			// Only continue if the message is still the one that failed and nothing else has
-			// moved on. A user who retyped, stopped, or regenerated in the meantime must not have
-			// their action quietly undone by a queued retry.
-			if (!current || current.id !== id) return clearFailureState(id);
-			if (current.error && !current.content && !current.done) return;
-
-			try {
-				// Clear the error banner before the retry, otherwise the turn looks failed while
-				// it is actually running again.
-				delete current.error;
-				current.done = true;
-				history.messages[id] = current;
-				await tick();
-				await continueResponse(current);
-			} catch (err) {
-				console.warn(`auto-continue retry failed for ${id}: ${err}`);
-			}
-		}, delay);
-
-		exFailureState.set(id, { count, lastAt: now, timer });
-	};
 
 	// Chat switched mid-generation: the outgoing stream must not keep writing into the
 	// incoming chat's history. Abort it and drop every armed auto-continue timer for the
@@ -4990,9 +4911,56 @@
 			generationController = null;
 		}
 		for (const [failedId, failedMsg] of Object.entries(history?.messages ?? {})) {
-			if (failedMsg?.error) clearFailureState(failedId);
 		}
 		exPrevChatId = $chatId;
+	}
+
+	// Stale-error dismissal. This definition was removed along with the auto-continue
+	// block on 2026-12-14, but both of its call sites survived: submitHandler (a new
+	// send supersedes the previous turn's failure) and the Continue path (the user is
+	// retrying that turn). An undefined identifier here fails at the moment send is
+	// pressed, so the send never leaves the browser. Restored without the
+	// clearFailureState call, because the failure-state machinery it served is gone.
+	const dismissStaleError = async (messageId: string | null | undefined) => {
+		if (!messageId) return false;
+
+		const target = history.messages[messageId];
+		if (!target?.error) return false;
+
+		const cleared = { ...target };
+		delete cleared.error;
+		history.messages[messageId] = cleared;
+		history = history;
+
+		// A turn that failed before a chat row existed has nothing persisted to correct,
+		// and the save helper is only valid against a real chat id.
+		if ($chatId && !$temporaryChatEnabled) {
+			await saveChatHandler($chatId, history).catch((error) => {
+				console.warn(`could not persist cleared error for ${messageId}: ${error}`);
+			});
+		}
+
+		return true;
+	};
+
+	// Empty-shell hack (2026-12-14): a cancelled turn must never leave a blank assistant
+	// bubble on screen. That invisibility is what made RiRi resend past it. A done
+	// assistant message with no content and no output items gets the same marker the
+	// backend now persists, so the turn reads as 'produced nothing' instead of
+	// 'nothing happened'. Declared as a function so both the socket cancel handler
+	// (earlier in this file) and this stop path can call it; declarations hoist.
+	function markEmptyAssistant(message: any) {
+		if (!message || message.role !== 'assistant') return;
+		const hasContent =
+			typeof message.content === 'string'
+				? message.content.trim().length > 0
+				: Array.isArray(message.content)
+					? message.content.length > 0
+					: !!message.content;
+		const hasOutput = Array.isArray(message.output) ? message.output.length > 0 : !!message.output;
+		if (!hasContent && !hasOutput) {
+			message.content = '[no content]';
+		}
 	}
 
 	const stopResponse = async (processQueue = true, messageId = history.currentId) => {
@@ -5002,9 +4970,7 @@
 		// not just the current one: one armed timer left behind resurrects the turn
 		// seconds later and the button reads as broken. 2026-12-12.
 		for (const [failedId, failedMsg] of Object.entries(history?.messages ?? {})) {
-			if (failedMsg?.error) clearFailureState(failedId);
 		}
-		if (messageId) clearFailureState(messageId);
 		const responseMessage = messageId ? history.messages[messageId] : null;
 		if (responseMessage && (responseMessage.user_id ?? chat?.user_id ?? $user?.id) !== $user?.id)
 			return;
@@ -5049,9 +5015,15 @@
 			// Set all response messages to done
 			if (responseMessage?.parentId && history.messages[responseMessage.parentId]) {
 				for (const messageId of history.messages[responseMessage.parentId].childrenIds) {
-					history.messages[messageId].done = true;
+					const child = history.messages[messageId];
+					if (child) {
+						child.done = true;
+						markEmptyAssistant(child);
+						history.messages[messageId] = child;
+					}
 					clearContextCompaction(messageId);
 				}
+				history = history;
 			}
 
 			if (shouldAutoScrollResponse()) {

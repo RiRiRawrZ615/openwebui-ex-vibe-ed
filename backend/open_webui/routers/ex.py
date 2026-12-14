@@ -36,22 +36,14 @@ from open_webui.utils.ex_import import db_path, import_tables
 from open_webui.utils.ex_journal import journal_index, journal_path
 from open_webui.utils.ex_turns import interrupted_turns, read_turn, state_dir
 from open_webui.utils.ex_settings import resolve_ex_settings
-from open_webui.utils.ex_rollover import (
-    FOLDER,
-    SECTION_ID,
-    branch_order,
-    chat_dir,
-    chat_state,
-    manifest,
-    mark_carry,
-    read_index,
-    read_reasoning,
-    resolve_source,
-    store_chat,
-)
 from open_webui.utils.ex_steering import normalize_chat_id
 from open_webui.models.chats import Chats
 from open_webui.utils.ex_wiring import engine_status
+
+from open_webui.utils.ex_rollover import (
+    chat_dir,
+    chat_state,
+)
 from open_webui.tools import builtin_registry
 from open_webui.utils.ex_wiring import (
     chat_memory_status,
@@ -508,41 +500,6 @@ async def ex_context_reasoning(chat_id: str, section_id: str, user=Depends(get_c
     if not block:
         raise HTTPException(status_code=404, detail="no reasoning block for that id")
     return {"chat_id": source, "section_id": section_id, "content": block}
-
-
-@router.post("/rollover")
-async def ex_rollover_now(chat_id: str = Query(...), user=Depends(get_current_user)):
-    """Roll a chat over on demand: render the stored branch, write the folder, mark the carry.
-
-    Worth having even though the writer runs on every message save, because a rollover asked for by
-    hand has to be exact. The branch is walked, not the insertion order, so a forked chat rolls over
-    as the branch the user is looking at.
-    """
-    settings = resolve_ex_settings(user)
-    if not settings.get("rollover"):
-        raise HTTPException(status_code=403, detail="rolling context is disabled")
-
-    key = normalize_chat_id(chat_id)
-    if not key:
-        raise HTTPException(status_code=400, detail="chat_id is required")
-
-    chat = await Chats.get_chat_by_id(key)
-    if chat is None:
-        raise HTTPException(status_code=404, detail="chat not found")
-
-    chat_dict = chat.model_dump() if hasattr(chat, "model_dump") else chat
-    user_id = getattr(user, "id", "") or ""
-    existing = manifest(DATA_DIR, key)
-    report = store_chat(
-        DATA_DIR,
-        key,
-        branch_order(chat_dict),
-        settings,
-        user_id,
-        existing.get("source_chat_id") or "",
-    )
-    carry = mark_carry(DATA_DIR, key, user_id)
-    return {"report": report, "carry": carry}
 
 
 @router.get("/engine")

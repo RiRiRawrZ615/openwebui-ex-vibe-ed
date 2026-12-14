@@ -498,17 +498,3 @@ export const revertExBuiltinOverlay = async (
 ): Promise<ExBuiltin | { error: string }> =>
 	jsonRequest(`/ex/builtins/${encodeURIComponent(slug)}/overlay`, token, 'DELETE');
 
-export type ExRolloverResponse = {
-	chat_id: string;
-	file: string;
-	state: { rolls?: number; last_shed_at?: number; last_shed_tokens?: number; last_kept_tokens?: number };
-};
-
-export async function getExRollover(chatId: string, token: string): Promise<ExRolloverResponse | null> {
-	const res = await fetch(`${WEBUI_API_BASE_URL}/ex/rollover?chat_id=${encodeURIComponent(chatId)}`, {
-		headers: { Accept: 'application/json', authorization: `Bearer ${token}` }
-	})
-		.then((res) => res.json())
-		.catch((error) => null);
-	return res && !res.error ? res : null;
-}

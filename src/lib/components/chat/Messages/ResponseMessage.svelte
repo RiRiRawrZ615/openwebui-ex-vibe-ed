@@ -66,8 +66,7 @@
 	import { KokoroWorker } from '$lib/workers/KokoroWorker';
 	import { estimateMessagesTokens } from '$lib/utils/contextUsage';
 	import { resolveExSettings } from '$lib/utils/exSettings';
-	import { ArrivalRate, formatStatsLine, generationStats, liveStats, windowFill, type RolloverState } from '$lib/utils/exStats';
-	import { getExRollover } from '$lib/apis/ex';
+	import { ArrivalRate, formatStatsLine, generationStats, liveStats, windowFill } from '$lib/utils/exStats';
 	import { engineChips, engineStatus } from '$lib/utils/engineStatus';
 	// estimateTokens lives in contextUsage.ts, not exStats.ts. It was called at the arrival
 	// sampler without being imported, which threw a ReferenceError on every streaming render
@@ -377,18 +376,6 @@
 		exWindowTokens
 	);
 
-	// Context rollover state for this chat, read once per chat. The number is the count of sheds the
-	// gate actually performed, taken from the state file it writes when a shed happens, so it is not an
-	// estimate. A shed during this turn shows on the next read rather than in the row that caused it,
-	// which is the honest order: the row reports the state as it stood when the turn began.
-	let exRollover: RolloverState | null = null;
-	let exRollKey = '';
-	$: if (chatId && chatId !== exRollKey) {
-		exRollKey = chatId;
-		getExRollover(chatId, localStorage.token)
-			.then((r) => (exRollover = r?.state ?? null))
-			.catch(() => {});
-	}
 	$: exLive =
 		exSettings.liveStats && message?.role === 'assistant' && !message.done
 			? liveStats(visibleResponseContent, liveElapsedSec, exWindowTokens, liveRate, liveTokenCount)

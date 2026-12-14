@@ -67,6 +67,32 @@ def _date_key(timestamp: int, tz: ZoneInfo) -> str:
     return datetime.fromtimestamp(_normalize_timestamp(timestamp), tz=tz).strftime('%Y-%m-%d')
 
 
+# An assistant message that is done with nothing in it must never persist empty.
+# Cancelled/crashed turns used to write back content='' output=[] done=True: an
+# invisible blank bubble in the UI (the 2026-12-14 incident resend was triggered
+# by exactly this) and a dead node in the chain. Done assistant rows with no
+# content and no output items now carry this marker instead, so the empty state
+# cannot exist in storage, in the UI, or in anything replayed from either.
+EMPTY_ASSISTANT_CONTENT = '[no content]'
+
+
+def _shell_guard_content(role: str, done: Any, content: Any, output: Any) -> Any:
+    """Return EMPTY_ASSISTANT_CONTENT when the message would persist as an empty
+    done assistant shell; content unchanged otherwise. In-progress saves
+    (done=False) and messages with any content or output items pass through."""
+    if role != 'assistant' or not done:
+        return content
+    content_empty = (
+        content is None
+        or (isinstance(content, str) and not content.strip())
+        or (isinstance(content, (list, dict, tuple)) and not content)
+    )
+    output_empty = output is None or (isinstance(output, (list, dict, tuple)) and not output)
+    if content_empty and output_empty:
+        return EMPTY_ASSISTANT_CONTENT
+    return content
+
+
 def get_usage(data: dict) -> Optional[dict]:
     """Extract and normalize usage from message data."""
     usage = data.get('usage') or (data.get('info') or {}).get('usage')
@@ -287,14 +313,18 @@ class ChatMessageTable:
 
     @staticmethod
     def _build_message(composite_id: str, chat_id: str, user_id: str, data: dict, now: int) -> ChatMessage:
+        role = data.get('role', 'user')
+        done = data.get('done', True)
+        content = data.get('content')
+        output = normalize_tool_output(data.get('output'))
         return ChatMessage(
             id=composite_id,
             chat_id=chat_id,
             user_id=user_id,
-            role=data.get('role', 'user'),
+            role=role,
             parent_id=data.get('parent_id') or data.get('parentId'),
-            content=data.get('content'),
-            output=normalize_tool_output(data.get('output')),
+            content=_shell_guard_content(role, done, content, output),
+            output=output,
             model_id=data.get('model_id') or data.get('model'),
             files=data.get('files'),
             sources=data.get('sources'),
@@ -334,6 +364,11 @@ class ChatMessageTable:
             message = await session.get(ChatMessage, composite_id)
             if message:
                 self._apply_message_data(message, data, now)
+                # Empty-shell guard on the update path as well: a save that marks an
+                # assistant message done with nothing in it must not persist empty.
+                message.content = _shell_guard_content(
+                    message.role, message.done, message.content, message.output
+                )
             else:
                 message = self._build_message(composite_id, chat_id, user_id, data, now)
                 session.add(message)

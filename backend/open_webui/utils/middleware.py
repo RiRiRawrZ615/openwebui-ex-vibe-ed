@@ -2454,19 +2454,27 @@ async def load_messages_from_db(chat_id: str, message_id: str) -> Optional[list[
 
 def get_reasoning_format(model: dict) -> str | None:
     """
-    Determine how reasoning should be included in reconstructed messages.
+    How reasoning should be included in reconstructed messages: NEVER.  # OWV-NO-REASONING-REPLAY
 
-    Returns:
-        'thinking': Ollama expects reasoning in the native thinking field.
-        'think_tags': wrap reasoning in <think> tags inside content.
-        'reasoning_content': llama.cpp supports reasoning_content as a top-level field.
-        None: skip reasoning (safe default for strict providers).
+    This used to return 'reasoning_content' for a llama.cpp-registered provider,
+    which is what strata is registered as. That made every continuation rebuild its
+    request with the model's own stored reasoning re-attached as a message field.
+    The model read its own prior thoughts, re-quoted the user's instruction in a new
+    thought block, that block was stored, and the next continuation replayed that
+    one too. Chat 9df61b53 (2026-12-13) accumulated 14 reasoning blocks in a single
+    turn this way, which the local agent reports as the user's instruction being
+    re-pasted. It was never re-sent; it was re-quoted by the model, in its own
+    thoughts, and those thoughts were being sent back.
+
+    Returning None makes convert_output_to_messages skip reasoning entirely, which
+    its own docstring already describes as the safe default. That covers every call
+    site at once: the in-turn tool-loop replay, the tool-result continuation, the
+    process/response paths and the turn assembly.
+
+    Reasoning is still stored and still rendered as Thought blocks. It is only
+    removed from the model's INPUT. RiRi, 2026-12-14: "any feature feeding reasoning
+    back should be gone from the fork" - display kept, feedback gone.
     """
-    provider = model.get('provider', '')
-    if model.get('owned_by') == 'ollama':
-        return 'thinking'
-    if provider == 'llama.cpp':
-        return 'reasoning_content'
     return None
 
 
@@ -2801,44 +2809,6 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     # Context that must reach the model but must NOT be prepended at the head. Collected here
     # and injected once, at the tail, after the request has been shaped to fit the window.
     ex_context_blocks = []
-    if ex_settings['enabled'] and ex_settings.get('previousContext'):
-        try:
-            ex_user_id = getattr(user, 'id', '') or ''
-            ex_previous_context = read_previous_context(DATA_DIR, metadata.get('chat_id', ''), ex_settings, ex_user_id)
-            if ex_previous_context:
-                if not ex_settings.get('previousContextAsSystem'):
-                    # Delivered as a user message so it reads as an instruction from RiRi rather
-                    # than as system framing.
-                    ex_previous_context['role'] = 'user'
-                # Deferred: collected here, injected at the tail further down. Prepending at the
-                # head invalidates the byte identical prefix the engine reuses, which reprefills
-                # the whole transcript every turn. See ex_context_window.tail_insert_index.
-                ex_context_blocks.append(
-                    {
-                        'role': ex_previous_context.get('role') or 'system',
-                        'content': ex_previous_context.get('content') or '',
-                    }
-                )
-            metadata['exPreviousContext'] = ex_previous_context
-
-            # Reasoning stays on disk by default. The prompt gets the index of ids, never the blocks,
-            # so a section can be named on a later turn without every turn carrying the whole
-            # transcript. A cited id is a lookup, not a similarity guess, and costs nothing when no
-            # id is cited.
-            if ex_settings.get('reasoningOnDemand'):
-                newest_user = ''
-                for message in reversed(form_data.get('messages', []) or []):
-                    if message.get('role') == 'user' and message.get('content'):
-                        newest_user = str(message.get('content'))
-                        break
-                ex_index = rollover_index_block(DATA_DIR, metadata.get('chat_id', ''), ex_settings, ex_user_id) if ROLLOVER_ENABLED else ''
-                if ex_index:
-                    ex_context_blocks.append({'role': 'system', 'content': ex_index})
-                ex_context_blocks.extend(
-                    reasoning_on_demand(DATA_DIR, metadata.get('chat_id', ''), newest_user, ex_settings, ex_user_id)
-                )
-        except Exception:
-            log.exception('EX previous context read failed; continuing with the chat as stored')
 
     # EX per-chat memory. Two halves that have to happen in this order.
     #
@@ -2874,13 +2844,6 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                     else None
                 ),
             }
-            if ex_memory.get('block'):
-                # Deferred to the tail pass below, for the same prefix reason. Delivered as a
-                # system message so retrieved history reads as context rather than as something
-                # the user just said.
-                ex_context_blocks.append(
-                    {'role': 'system', 'content': ex_memory['block']}
-                )
     except Exception:
         log.exception('EX memory failed; continuing with the chat as stored')
 
@@ -6690,6 +6653,16 @@ async def streaming_chat_response_handler(response, ctx):
                     ):
                         tool_call_iterations += 1
 
+                        # Per-attempt tracking. Defined here so every attempt starts from a
+                        # clean state: ex_attempt_output_start is the index this attempt began
+                        # appending at, and ex_attempt_streamed answers "did this attempt emit
+                        # anything". Both were deleted with the old steering block on
+                        # 2026-12-14 while the consumers survived, which raised
+                        # "cannot access local variable 'ex_attempt_streamed'" on every tool
+                        # turn. Restored at the top of the loop body, before any use.
+                        ex_attempt_output_start = len(output)
+                        ex_attempt_streamed = False
+
                         # EX runaway stop. The failure this exists for cost 493,521 output tokens in
                         # one turn: the prompt stayed small so the context gate had nothing to say,
                         # and the model re-derived the same plan until the process died. The gate
@@ -6782,67 +6755,16 @@ async def streaming_chat_response_handler(response, ctx):
                                 log.exception('EX loop guard check failed; continuing without steering')
 
                         # Resolve dispatch before approvals and special handling such as ask_user.
-                        # EX steering drain. A message typed during generation cannot enter a half
-                        # finished thought, so it lands here, at the boundary where the tool loop
-                        # already rebuilds messages. The loop guard ran first, so a steering item goes
-                        # after it and outranks a detected loop for the next request.
-                        ex_steering = {}
-                        if ex_settings.get('steeringQueue') and ex_settings.get('drainSteeringAtBoundary'):
-                            try:
-                                ex_steering = drain_steering(
-                                    messages,
-                                    metadata.get('chat_id', ''),
-                                    ex_settings,
-                                    DATA_DIR,
-                                    turn_open=True,
-                                )
-                                if ex_steering.get('applied') and event_emitter:
-                                    await event_emitter(
-                                        {
-                                            'type': 'status',
-                                            'data': {
-                                                'action': 'ex_steering',
-                                                'description': f"injected {len(ex_steering['applied'])} steering message(s) before the next request",
-                                                'done': True,
-                                            },
-                                        }
-                                    )
-                                if ex_steering.get('stop_turn'):
-                                    log.info('EX steering: turn ended by steering request')
-                                    break
-                            except Exception:
-                                log.exception('EX steering drain failed; continuing without steering')
-
-                        # An attempt that streamed nothing can be replayed. An attempt that already
-                        # streamed items cannot, because a replay would append the same text twice.
-                        # Items appended after this index belong to this attempt. The partial output
-                        # rule needs a measured value, not a constant; a hardcoded False would let a
-                        # replay duplicate text that already streamed.
-                        ex_attempt_output_start = len(output)
-                        ex_attempt_streamed = False
-                        ex_batch = tool_calls.pop(0) if tool_calls else []
-
-                        if ex_steering.get('refuse_next_call'):
-                            for tool_call in ex_batch:
-                                output.append(
-                                    {
-                                        'type': 'function_call_output',
-                                        'id': output_id('fco'),
-                                        'call_id': tool_call.get('id') or output_id('fc'),
-                                        'output': [{'type': 'input_text', 'text': 'Refused by steering request before execution.'}],
-                                        'status': 'refused',
-                                    }
-                                )
-                            continue
-
-                        if ex_steering.get('swap_next_tool') and ex_batch:
-                            ex_batch[0].setdefault('function', {})['name'] = ex_steering['swap_next_tool']
-                            log.info('EX steering: next call swapped to %s', ex_steering['swap_next_tool'])
-
                         response_tool_calls = []
                         output_by_call_id = {
                             item.get('call_id'): item for item in output if item.get('type') == 'function_call'
                         }
+                        # The batch this iteration handles. Deleted with the steering
+                        # block on 2026-12-14 while this consumer survived, which made
+                        # every tool call raise NameError. Restored as a plain pop so the
+                        # loop reads a list of individual calls, which is what the body
+                        # below assumes (one function_call output per call).
+                        ex_batch = tool_calls.pop(0) if tool_calls else []
                         for tool_call in ex_batch:
                             error = resolve_tool_call(tool_call, metadata.get('tools', {}))
                             call_id = tool_call.get('id') or output_id('fc')
