@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- Fork section. Entries below this marker describe upstream Open WebUI, not this build. -->
 
+## [1.2.8] - 2026-12-14
+
+The reasoning-integrity and prompt-injection purge release. The ex features that fed the model its
+own output back (journal transcript reads, reasoning replay of stored turns) are gone or fixed at
+the source; the model keeps its thinking, and the feedback loops are dead.
+
+### Changed
+
+- **Reasoning replay restored** (commit f19386fea): `get_reasoning_format` returns
+  `reasoning_content` for llama.cpp-registered providers again. It was briefly forced to `None`
+  to stop a reasoning echo, which starved the thinking model: reasoning-per-tool-call collapsed
+  from 0.4-2.0 on every real chat to 0.09 on the first turn after the change. The echo it was
+  meant to fix is a storage problem and is handled there instead (dedupe guards from 1.2.7 stay).
+- **Every prompt-injection site removed and the journal tool disabled** (commit 3f9471e83):
+  `ex_journal` exposed index/read/reconstruct over the per-chat transcript, and the agent read its
+  own transcript while writing that same transcript. The transcript grew as the turn appended,
+  each read returned more text, which appended more, driving one chat to ~981k tokens with no
+  single tool result over 15KB. The tool is disabled by default with a comment warning against
+  blind re-enable, and the per-turn block no longer prints the transcript path.
+
+### Fixed
+
+- **Dead identifiers repaired and stats routes restored** (commit 51d376493): `dismissStaleError`
+  had two live call sites after its definition was deleted with the auto-continue block, a
+  `ReferenceError` at the instant of send that killed every new message and new chat in the UI.
+  The `/engine` and `/rollover` stats routes were restored after being caught in the same
+  deletion range; the frontend stats chips read them.
+- **Tool startup validation survives legacy NULL timestamps** (commit b92c9825c): ToolModel
+  coerces None `updated_at`/`created_at` via a before-validator instead of failing pydantic
+  validation and taking the whole app down at startup.
+
 ## [1.2.7] - 2026-12-13
 
 The re-quote-dedupe and skills-list release: kills the paraphrase-level reasoning echo loop at
