@@ -63,7 +63,7 @@ class Tools:
             type = 'user'
         await self._emit(__event_emitter__, 'Saving durable memory…', False)
         try:
-            add_memory, _, _, _, _ = self._memory_tools()
+            add_memory, _, _, _, _, _, _, _ = self._memory_tools()
             result = await add_memory(content=content.strip(), type=type, path=path.strip() or None, __request__=__request__, __user__=__user__ or {})
             await self._emit(__event_emitter__, 'Memory saved.', True)
             return result
@@ -78,7 +78,7 @@ class Tools:
         if __request__ is None:
             return '[MEMORY ERROR] Open WebUI request context is unavailable.'
         try:
-            _, search_memories, _, _, _ = self._memory_tools()
+            _, search_memories, _, _, _, _, _, _ = self._memory_tools()
             return await search_memories(query=query or '', count=max(1, min(int(count), 50)), type=type if type in {'user', 'context', 'all'} else 'all', path=path.strip() or None, memory_id=memory_id.strip() or None, __request__=__request__, __user__=__user__ or {})
         except Exception as exc:
             return f'[MEMORY ERROR] {exc}'
@@ -88,7 +88,7 @@ class Tools:
         if __request__ is None:
             return '[MEMORY ERROR] Open WebUI request context is unavailable.'
         try:
-            _, _, list_memory_paths, _, _ = self._memory_tools()
+            _, _, list_memory_paths, _, _, _, _, _ = self._memory_tools()
             return await list_memory_paths(query=query or '', count=max(1, min(int(count), 500)), type=type if type in {'user', 'context', 'all'} else 'all', __request__=__request__, __user__=__user__ or {})
         except Exception as exc:
             return f'[MEMORY ERROR] {exc}'
@@ -100,7 +100,7 @@ class Tools:
         if not path.strip():
             return '[MEMORY ERROR] A memory path is required.'
         try:
-            _, _, _, read_memory_path, _ = self._memory_tools()
+            _, _, _, read_memory_path, _, _, _, _ = self._memory_tools()
             return await read_memory_path(path=path.strip(), count=max(1, min(int(count), 100)), type=type if type in {'user', 'context', 'all'} else 'all', include_children=bool(include_children), __request__=__request__, __user__=__user__ or {})
         except Exception as exc:
             return f'[MEMORY ERROR] {exc}'
@@ -115,7 +115,7 @@ class Tools:
         if not isinstance(operations, list) or not operations:
             return '[MEMORY ERROR] operations must be a non-empty array.'
         try:
-            _, _, _, _, update_memory = self._memory_tools()
+            _, _, _, _, update_memory, _, _, _ = self._memory_tools()
             return await update_memory(operations=operations, __request__=__request__, __user__=__user__ or {})
         except Exception as exc:
             return f'[MEMORY ERROR] {exc}'
