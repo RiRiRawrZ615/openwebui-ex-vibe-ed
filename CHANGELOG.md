@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- Fork section. Entries below this marker describe upstream Open WebUI, not this build. -->
 
+## [1.2.10] - 2026-12-17
+
+The internal-tools release: two memory-tool fixes, both diagnosed from live failures and
+verified before shipping.
+
+### Fixed
+
+- **Universal Cognitive Memory Vault: five of nine methods were dead** : `_memory_tools()`
+  returns an 8-function tuple, but `remember`, `recall`, `list_paths`, `read_path` and
+  `update_memories` still unpacked it into 5 targets, so every call from those methods died
+  with `too many values to unpack (expected 5)`. The unpacks now match the tuple width in the
+  shipped builtin. Installs carrying the per-user overlay are unaffected: the overlay content
+  is byte-identical to the fixed shipped file (sha256/16 `d1fdfe3ed00782f5` on both).
+- **EX Memories: natural-language searches no longer return empty** : the FTS query builder
+  quoted and AND-joined every whitespace token, so stopwords had to literally exist and
+  punctuation broke tokens (`"dad's"` became a `dad`+`s` adjacency), while the OR-mode
+  fallback fired only on SQL exceptions, never on zero rows. The query builder now strips
+  punctuation, drops English stopwords when content words remain, and prefix-matches each
+  token; `_search` retries with an OR query (bm25-ranked) whenever the AND pass returns
+  nothing. Power-user syntax (AND/OR/NOT, quoted phrases, manual prefix stars) passes through
+  unchanged, and the OR-conversion no longer mangles explicit-operator queries. The DB tool
+  source is now tracked at `tools/db_tools/ex_memories.py`, byte-identical to the deployed
+  row content on amd and nvidia.
+
 ## [1.2.9] - 2026-12-14
 
 The late-night integrity release: the last three harness lies are dead. An empty turn is empty,
