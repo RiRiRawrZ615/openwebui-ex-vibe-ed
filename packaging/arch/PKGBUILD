@@ -11,7 +11,7 @@
 # against the local interpreter (Arch's python ships venv/ensurepip, so no python-pip package is
 # needed as a dependency).
 pkgname=openwebvibes
-pkgver=1.2.9
+pkgver=1.2.10
 pkgrel=1
 pkgdesc="Open Web Vibes: a personal Open WebUI fork with proportional context management, per-chat retrieval memory, a theme engine, and fleet launcher scripts"
 arch=('any')
@@ -21,7 +21,7 @@ depends=('bash' 'python' 'tmux' 'curl')
 makedepends=('nodejs' 'npm')
 options=('!debug' '!strip')
 source=("$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('7d30b82fb0bbf6098ac5dc4aefc0882d967c55c44b51cd93e83de0a833fb0a1e')
+sha256sums=('5fbab290715d0f502d96beab0bbd88b663119ed7006d341f8424ca356876a196')
 
 build() {
   cd "$srcdir/openwebui-ex-vibe-ed-$pkgver"
