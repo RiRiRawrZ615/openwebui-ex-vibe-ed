@@ -54,6 +54,7 @@
 		visibleControls
 	} from '$lib/stores';
 	import { resolveExSettings } from '$lib/utils/exSettings';
+	import { getExStatus } from '$lib/apis/ex';
 
 	import {
 		convertHeicToJpeg,
@@ -587,7 +588,28 @@
 	// The wheel needs a denominator. `threshold` comes from the compaction feature, which is
 	// off in this fork, so the ring had nothing to fill against and never drew. Fall back to
 	// the selected model's real context window, which is what the ring is actually a share of.
+	// The real total window comes from the launcher handshake, the same field the OWV
+	// settings page shows (launcher.locked.ctx_size = 1048576 here). Model metadata was the
+	// wrong source: the model's n_ctx is the engine's configured size and it is 1M on this
+	// box too, but the handshake is the figure the app itself treats as the window, so use
+	// that first and fall back to model metadata only if the handshake never arrives.
+	let launcherWindow: number | null = null;
+	onMount(() => {
+		let cancelled = false;
+		getExStatus(localStorage.token)
+			.then((res) => {
+				if (cancelled || !res || 'error' in res) return;
+				const ctx = Number((res as any)?.launcher?.locked?.ctx_size ?? 0);
+				if (Number.isFinite(ctx) && ctx > 0) launcherWindow = ctx;
+			})
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+		};
+	});
+
 	$: modelWindow = (() => {
+		if (launcherWindow) return launcherWindow;
 		const ids = [atSelectedModel?.id, ...selectedModels].filter(Boolean);
 		for (const id of ids) {
 			const m = $models.find((x) => x.id === id);
@@ -2053,13 +2075,21 @@
 					     (`<div class="px-2 pb-1 flex justify-end">`) around the chip, and THAT div
 					     painted a full-width band under the chip. Removing the div alone made the
 					     chip vanish with it, because the div was also the flow anchor. Anchoring the
-					     chip directly to this relative parent removes the band and keeps the chip. -->
-					<div
-						class="pointer-events-none absolute -top-9 inset-x-0 z-20 flex items-center justify-end gap-1.5 px-1"
-					>
-						<TokRate />
-						<EnginePulse />
-					</div>
+					     chip directly to this relative parent removes the band and keeps the chip.
+
+					     ONLY ON A CONVERSATION (RiRi, 2026-12-31). On the new-chat landing page the
+					     composer sits under the placeholder title, and this strip floated up over
+					     that title with the previous turn's figures ("last turn 1,109 tok..."), which
+					     is both wrong (there is no chat to describe) and what crowded the page. Gate
+					     the whole strip on history.currentId: no conversation, no readout. -->
+					{#if history?.currentId && Object.keys(history?.messages ?? {}).length > 0}
+						<div
+							class="pointer-events-none absolute -top-9 inset-x-0 z-20 flex items-center justify-end gap-1.5 px-1"
+						>
+							<TokRate />
+							<EnginePulse />
+						</div>
+					{/if}
 				</div>
 			</div>
 		</div>

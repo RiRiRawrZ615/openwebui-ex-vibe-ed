@@ -7,6 +7,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- Fork section. Entries below this marker describe upstream Open WebUI, not this build. -->
 
+## [1.3.0] - 2026-12-31
+
+The frontend overhaul: faster first paint, a composer status strip that no longer makes the
+message box bounce, and forty-odd UI fixes collected from a test pass over the real app.
+
+### Added
+
+- **Context window ring** beside the terminal icon. It fills as the conversation grows, and
+  the short `68k/1M` figure sits next to it. Clicking it opens the status panel with the
+  exact `used / total` figures; clicking anywhere else closes that panel again. The total is
+  the launcher handshake's `ctx_size`, the same figure the OWV settings page reports, with
+  model metadata as a fallback.
+- **tok/s chip** to the left of the engine pulse, drawn the same way. It shows the engine's
+  own rate or the live arrival rate, whichever the token source is set to, and only while a
+  turn is running.
+- **User bubbles toggle** (Appearance, OpenWebVibes tab): off draws every message as plain
+  full-width text.
+- **Per-chip toggles** for the composer strip: tok/s chip, context ring, and the short
+  context figure, each independent of the others.
+- **Quote in reply** on assistant messages, **theme presets** (5 to 11), a **theme picker**,
+  **bulk move to folder**, and a **user-adjustable memory block size**.
+- **MEGATRON bracket tool-call format** support for the bracket-style adapters.
+
+### Changed
+
+- **First-load JavaScript cut 24.8%** (3.47 MB to 2.65 MB). highlight.js switched to its
+  compact common build with the rare languages lazy-loaded per chunk (0.92 MB moved out of
+  first paint), and the 108 dayjs locales now load on demand instead of always.
+- **Assistant messages mirror the user bubble**: `max-w-[90%]` anchored left instead of a
+  full-width column.
+- **Model name on the landing page wraps** instead of clamping to one line, which was
+  truncating it on a phone.
+- **Tooltips need a long press on touch.** A tap no longer opens the label under an icon.
+
+### Fixed
+
+- **The message box no longer bounces at the bottom while a reply streams.** The text was
+  committed to the DOM in one task and the scroll followed a frame later, so the newest line
+  sat below the fold for a frame and snapped down. The pin now happens in the same task as
+  the DOM write: measured 0px gap swing against 48px before.
+- **The stats row no longer flickers.** Fixed-width chip columns in a fixed-height row.
+  The live token estimate, `in`, `cache`, `t`, `out` and the duplicate `ctx` chip are gone
+  from that row entirely; the figures they carried are on the composer chips.
+- **The scroll-to-bottom arrow fades out after three seconds** instead of staying forever.
+- **The duplicate-message blocker is removed**, both the exact-content 409 and the draft
+  replay 409, plus their frontend twins.
+- **Code fences wrap** with no horizontal scrollbar: a global `code { overflow-x: auto }`
+  was putting one on every `<code>` in the app.
+- **Mobile wrapping** for setting rows, the theme inputs, and long labels.
+- **One model icon per assistant reply** on desktop, the small one on mobile.
+- **Stopped turns no longer show** `in 59,134  cache 59,117  t 23.6s` or a `no usage` note.
+- **Icons are solid** throughout, including the sidebar set and the message action bar.
+
 ## [1.2.10] - 2026-12-17
 
 The internal-tools release: two memory-tool fixes, both diagnosed from live failures and
