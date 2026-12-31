@@ -86,6 +86,7 @@ Three facts worth stating plainly, because each one was a real failure:
 			// not silently half-rendered.
 			applied = '';
 			document.documentElement.classList.remove('owv-themed');
+			document.documentElement.classList.remove('owv-no-borders');
 			releaseOwvRamp();
 			flagOff();
 			return;
@@ -133,6 +134,8 @@ Three facts worth stating plainly, because each one was a real failure:
 		else document.documentElement.style.removeProperty('--owv-wallpaper');
 
 		document.documentElement.classList.add('owv-themed');
+		// Borderless mode: a class on <html> that flattens the hairlines (see ex_theme.css).
+		document.documentElement.classList.toggle('owv-no-borders', ex.noBorders !== false);
 		flagOn();
 		applied = cssTokens(theme);
 	};
@@ -163,6 +166,7 @@ Three facts worth stating plainly, because each one was a real failure:
 
 	onDestroy(() => {
 		document.documentElement.classList.remove('owv-themed');
+		document.documentElement.classList.remove('owv-no-borders');
 		document.documentElement.style.removeProperty('--owv-gradient');
 		releaseOwvRamp();
 	});

@@ -43,23 +43,23 @@ leading tilde. Once the provider sends its usage block they are replaced with re
 
 {#if chips.length}
 	<div
-		class="ex-stats mt-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[0.6875rem] leading-none"
+		class="ex-stats mt-1.5 flex min-h-[1.375rem] flex-nowrap items-center gap-1.5 overflow-hidden font-mono text-[0.6875rem] leading-none"
 		aria-label={approximate ? 'generation stats, estimated' : 'generation stats'}
 	>
 		{#each chips as chip (chip.label)}
 			<span
-				class="inline-flex items-center gap-1 rounded-md bg-white px-1.5 py-1 text-gray-500 dark:bg-gray-900 dark:text-gray-400"
+				class="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-white px-1.5 py-1 text-gray-500 dark:bg-gray-900 dark:text-gray-400"
 				title={chip.title}
 			>
 				<span class="text-gray-400 dark:text-gray-500">{chip.label}</span>
-				<span class="tabular-nums text-gray-600 dark:text-gray-300">{chip.value}</span>
+				<span class="tabular-nums text-gray-600 dark:text-gray-300" style="min-width: 3ch">{chip.value}</span>
 			</span>
 		{/each}
 
 		{#if approximate && (windowInfo?.fill ?? windowTokens)}
 			{@const info = windowInfo ?? { fill: windowTokens ?? null, source: 'estimate', window: null }}
 			<span
-				class="inline-flex items-center gap-1 rounded-md bg-white px-1.5 py-1 text-gray-500 dark:bg-gray-900 dark:text-gray-400"
+				class="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-white px-1.5 py-1 text-gray-500 dark:bg-gray-900 dark:text-gray-400"
 				title={info.source === 'estimate'
 					? 'Estimated size of the message list sent to the model. Excludes the system prompt and tool schemas.'
 					: `Window fill, source ${info.source}. Against the engine's configured window when known`}

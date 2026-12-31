@@ -7,13 +7,8 @@
 	aria-hidden="true"
 	xmlns="http://www.w3.org/2000/svg"
 	viewBox="0 0 24 24"
-	fill="none"
-	stroke="currentColor"
-	stroke-width={strokeWidth}
-	stroke-linecap="round"
-	stroke-linejoin="round"
+	fill="currentColor"
 	class={className}
 >
-	<path d="M9 4.5C3 4.5 10 9.5 5.5 12C10 14.5 3 19.5 9 19.5" />
-	<path d="M15 4.5C21 4.5 14 9.5 18.5 12C14 14.5 21 19.5 15 19.5" />
+	<path fill-rule="evenodd" d="M3 6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6Zm14.25 6a.75.75 0 0 1-.22.53l-2.25 2.25a.75.75 0 1 1-1.06-1.06L15.44 12l-1.72-1.72a.75.75 0 1 1 1.06-1.06l2.25 2.25c.141.14.22.331.22.53Zm-10.28-.53a.75.75 0 0 0 0 1.06l2.25 2.25a.75.75 0 1 0 1.06-1.06L8.56 12l1.72-1.72a.75.75 0 1 0-1.06-1.06l-2.25 2.25Z" clip-rule="evenodd"/>
 </svg>

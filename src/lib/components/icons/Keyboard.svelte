@@ -6,12 +6,9 @@
 <svg
 	aria-hidden="true"
 	xmlns="http://www.w3.org/2000/svg"
-	fill="none"
 	viewBox="0 0 24 24"
-	stroke="currentColor"
-	stroke-width={strokeWidth}
+	fill="currentColor"
 	class={className}
-	><path
-		d="M3 19V5C3 3.89543 3.89543 3 5 3H19C20.1046 3 21 3.89543 21 5V19C21 20.1046 20.1046 21 19 21H5C3.89543 21 3 20.1046 3 19Z"
-	></path><path d="M8 14L12 10L16 14" stroke-linecap="round" stroke-linejoin="round"></path></svg
 >
+	<path fill-rule="evenodd" d="M3 5.25A2.25 2.25 0 0 1 5.25 3h13.5A2.25 2.25 0 0 1 21 5.25v13.5A2.25 2.25 0 0 1 18.75 21H5.25A2.25 2.25 0 0 1 3 18.75V5.25Zm3 3.75h1.5v1.5H6V9Zm3 0h1.5v1.5H9V9Zm3 0h1.5v1.5H12V9Zm3 0h1.5v1.5H15V9Zm3 0h1.5v1.5H18V9ZM6 12.75h1.5v1.5H6v-1.5Zm3 0h1.5v1.5H9v-1.5Zm3 0h1.5v1.5H12v-1.5Zm3 0h1.5v1.5H15v-1.5Zm3 0h1.5v1.5H18v-1.5ZM7.5 16.5h9V18h-9v-1.5Z" clip-rule="evenodd"/>
+</svg>

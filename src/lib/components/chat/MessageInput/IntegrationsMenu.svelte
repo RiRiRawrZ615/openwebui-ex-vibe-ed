@@ -316,7 +316,7 @@
 						{#if Object.keys(tools).length > 0}
 							<button
 								role="menuitem"
-								class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-xl hover:bg-gray-50/40 dark:hover:bg-gray-800/40"
+								class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-lg hover:bg-gray-50/40 dark:hover:bg-gray-800/40"
 								on:click={() => {
 									tab = 'tools';
 								}}
@@ -339,7 +339,7 @@
 						{#if skills && Object.keys(skills).length > 0}
 							<button
 								role="menuitem"
-								class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-xl hover:bg-gray-50/40 dark:hover:bg-gray-800/40"
+								class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-lg hover:bg-gray-50/40 dark:hover:bg-gray-800/40"
 								on:click={() => {
 									tab = 'skills';
 								}}
@@ -376,7 +376,7 @@
 								placement="top-start"
 							>
 								<div
-									class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-xl hover:bg-gray-50/40 dark:hover:bg-gray-800/40 has-[[role^=menuitem]:focus-visible]:outline-2 has-[[role^=menuitem]:focus-visible]:-outline-offset-2 has-[[role^=menuitem]:focus-visible]:outline-blue-500"
+									class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-lg hover:bg-gray-50/40 dark:hover:bg-gray-800/40 has-[[role^=menuitem]:focus-visible]:outline-2 has-[[role^=menuitem]:focus-visible]:-outline-offset-2 has-[[role^=menuitem]:focus-visible]:outline-blue-500"
 									role="presentation"
 									on:click={() => {
 										if (selectedFilterIds.includes(filter.id)) {
@@ -443,7 +443,7 @@
 									{/if}
 
 									<div class=" shrink-0" inert>
-										<Switch state={selectedFilterIds.includes(filter.id)} />
+										<Switch square state={selectedFilterIds.includes(filter.id)} />
 									</div>
 								</div>
 							</Tooltip>
@@ -453,7 +453,7 @@
 					{#if showWebSearchButton}
 						<Tooltip content={$i18n.t('Search the internet')} placement="top-start">
 							<button
-								class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-xl hover:bg-gray-50/40 dark:hover:bg-gray-800/40"
+								class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-lg hover:bg-gray-50/40 dark:hover:bg-gray-800/40"
 								role="menuitemcheckbox"
 								aria-checked={webSearchEnabled}
 								on:click={() => {
@@ -476,7 +476,7 @@
 								</div>
 
 								<div class=" shrink-0" inert>
-									<Switch state={webSearchEnabled} />
+									<Switch square state={webSearchEnabled} />
 								</div>
 							</button>
 						</Tooltip>
@@ -485,7 +485,7 @@
 					{#if showImageGenerationButton}
 						<Tooltip content={$i18n.t('Generate an image')} placement="top-start">
 							<button
-								class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-xl hover:bg-gray-50/40 dark:hover:bg-gray-800/40"
+								class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-lg hover:bg-gray-50/40 dark:hover:bg-gray-800/40"
 								role="menuitemcheckbox"
 								aria-checked={imageGenerationEnabled}
 								on:click={() => {
@@ -503,7 +503,7 @@
 								</div>
 
 								<div class=" shrink-0" inert>
-									<Switch state={imageGenerationEnabled} />
+									<Switch square state={imageGenerationEnabled} />
 								</div>
 							</button>
 						</Tooltip>
@@ -512,7 +512,7 @@
 					{#if showCodeInterpreterButton}
 						<Tooltip content={$i18n.t('Execute code for analysis')} placement="top-start">
 							<button
-								class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-xl hover:bg-gray-50/40 dark:hover:bg-gray-800/40"
+								class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-lg hover:bg-gray-50/40 dark:hover:bg-gray-800/40"
 								role="menuitemcheckbox"
 								aria-checked={codeInterpreterEnabled}
 								on:click={() => {
@@ -530,7 +530,7 @@
 								</div>
 
 								<div class=" shrink-0" inert>
-									<Switch state={codeInterpreterEnabled} />
+									<Switch square state={codeInterpreterEnabled} />
 								</div>
 							</button>
 						</Tooltip>
@@ -540,7 +540,7 @@
 				<div class="flex max-h-72 min-h-0 flex-col gap-0.5" in:fly={{ x: 20, duration: 150 }}>
 					<button
 						role="menuitem"
-						class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-xl hover:bg-gray-50/40 dark:hover:bg-gray-800/40"
+						class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-lg hover:bg-gray-50/40 dark:hover:bg-gray-800/40"
 						on:click={() => {
 							toolQuery = '';
 							tab = '';
@@ -565,7 +565,7 @@
 							<div class="flex flex-col gap-0.5">
 								{#each toolIds as toolId}
 									<div
-										class="relative flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-xl hover:bg-gray-50/40 dark:hover:bg-gray-800/40 has-[[role^=menuitem]:focus-visible]:outline-2 has-[[role^=menuitem]:focus-visible]:-outline-offset-2 has-[[role^=menuitem]:focus-visible]:outline-blue-500"
+										class="relative flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-lg hover:bg-gray-50/40 dark:hover:bg-gray-800/40 has-[[role^=menuitem]:focus-visible]:outline-2 has-[[role^=menuitem]:focus-visible]:-outline-offset-2 has-[[role^=menuitem]:focus-visible]:outline-blue-500"
 										role="presentation"
 										on:click={async (e) => {
 											await toggleTool(toolId, e);
@@ -573,7 +573,7 @@
 									>
 										{#if !(tools?.[toolId]?.authenticated ?? true)}
 											<!-- make it slighly darker and not clickable -->
-											<div class="absolute inset-0 opacity-50 rounded-xl cursor-pointer z-10"></div>
+											<div class="absolute inset-0 opacity-50 rounded-lg cursor-pointer z-10"></div>
 										{/if}
 										<button
 											type="button"
@@ -670,7 +670,7 @@
 										{/if}
 
 										<div class=" shrink-0" inert>
-											<Switch state={selectedToolIds.includes(toolId)} />
+											<Switch square state={selectedToolIds.includes(toolId)} />
 										</div>
 									</div>
 								{/each}
@@ -682,7 +682,7 @@
 				<div class="flex max-h-72 min-h-0 flex-col gap-0.5" in:fly={{ x: 20, duration: 150 }}>
 					<button
 						role="menuitem"
-						class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-xl hover:bg-gray-50/40 dark:hover:bg-gray-800/40"
+						class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-lg hover:bg-gray-50/40 dark:hover:bg-gray-800/40"
 						on:click={() => {
 							skillQuery = '';
 							tab = '';
@@ -707,7 +707,7 @@
 							<div class="flex flex-col gap-0.5">
 								{#each skillIds as skillId}
 									<button
-										class="relative flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-xl hover:bg-gray-50/40 dark:hover:bg-gray-800/40"
+										class="relative flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-lg hover:bg-gray-50/40 dark:hover:bg-gray-800/40"
 										role="menuitemcheckbox"
 										aria-checked={selectedSkillIds.includes(skillId)}
 										on:click={async () => {
@@ -749,7 +749,7 @@
 										</div>
 
 										<div class=" shrink-0" inert>
-											<Switch state={selectedSkillIds.includes(skillId)} />
+											<Switch square state={selectedSkillIds.includes(skillId)} />
 										</div>
 									</button>
 								{/each}

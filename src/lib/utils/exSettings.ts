@@ -18,6 +18,8 @@ export type ExSettings = {
 	launcherStatus: boolean;
 	verbatimSummary: boolean;
 	memoryBlockChars: number;
+	noBorders: boolean;
+	hideChatTitle: boolean;
 	ragMemory: boolean;
 	ragTopK: number;
 	ragMaxChars: number;
@@ -115,6 +117,8 @@ export const EX_DEFAULTS: ExSettings = {
 	launcherStatus: true,
 	verbatimSummary: false,
 	memoryBlockChars: 0,
+	noBorders: true,
+	hideChatTitle: false,
 	ragMemory: true,
 	ragTopK: 6,
 	ragMaxChars: 4000,

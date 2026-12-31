@@ -6,18 +6,9 @@
 <svg
 	aria-hidden="true"
 	xmlns="http://www.w3.org/2000/svg"
-	fill="none"
 	viewBox="0 0 24 24"
-	stroke-width={strokeWidth}
-	stroke="currentColor"
+	fill="currentColor"
 	class={className}
-	><path
-		d="M3 20.4V3.6C3 3.26863 3.26863 3 3.6 3H20.4C20.7314 3 21 3.26863 21 3.6V20.4C21 20.7314 20.7314 21 20.4 21H3.6C3.26863 21 3 20.7314 3 20.4Z"
-		stroke-width="1.5"
-	></path><path
-		d="M7 12.5L10 15.5L17 8.5"
-		stroke-width="1.5"
-		stroke-linecap="round"
-		stroke-linejoin="round"
-	></path>
+>
+	<path fill-rule="evenodd" d="M19.916 4.626a.75.75 0 0 1 .208 1.04l-9 13.5a.75.75 0 0 1-1.154.114l-6-6a.75.75 0 0 1 1.06-1.06l5.353 5.353 8.493-12.74a.75.75 0 0 1 1.04-.207Z" clip-rule="evenodd"/>
 </svg>

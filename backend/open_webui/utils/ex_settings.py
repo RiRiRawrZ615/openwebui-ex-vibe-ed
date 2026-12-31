@@ -61,6 +61,12 @@ DEFAULTS = {
     # cap in add_memory_context still applies on top, so a big value cannot outgrow the
     # engine's context on a smaller machine.
     "memoryBlockChars": 0,
+    # Hide every hairline the app uses to separate panels. Washed out on the navy theme and
+    # RiRi asked for it off; one flag so it can come back.
+    "noBorders": True,
+    # Hide the chat title drawn over the transcript while scrolling. Optional because some
+    # people like seeing what chat they are in.
+    "hideChatTitle": False,
     "ragMemory": True,           # index this chat and retrieve relevant passages
     "ragTopK": 6,                # passages returned per turn
     "ragMaxChars": 4000,         # character budget for the retrieved block

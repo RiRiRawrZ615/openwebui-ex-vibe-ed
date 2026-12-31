@@ -1,19 +1,14 @@
 <script lang="ts">
-	export let className = 'w-4 h-4';
+	export let className = 'size-4';
 	export let strokeWidth = '1.5';
 </script>
 
 <svg
-	xmlns="http://www.w3.org/2000/svg"
-	class={className}
 	aria-hidden="true"
-	stroke-width={strokeWidth}
-	fill="none"
-	stroke="currentColor"
-	stroke-linecap="round"
-	stroke-linejoin="round"
+	xmlns="http://www.w3.org/2000/svg"
 	viewBox="0 0 24 24"
+	fill="currentColor"
+	class={className}
 >
-	<rect x="4" y="4" width="16" height="16" rx="1.5" />
-	<path d="M12 20V4" />
+	<path d="M5.566 4.657A4.505 4.505 0 0 1 6.75 4.5h10.5c.41 0 .806.055 1.183.157A3 3 0 0 0 15.75 3h-7.5a3 3 0 0 0-2.684 1.657ZM2.25 12a3 3 0 0 1 3-3h13.5a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H5.25a3 3 0 0 1-3-3v-6ZM5.25 7.5c-.41 0-.806.055-1.184.157A3 3 0 0 1 6.75 6h10.5a3 3 0 0 1 2.683 1.657A4.505 4.505 0 0 0 18.75 7.5H5.25Z"/>
 </svg>

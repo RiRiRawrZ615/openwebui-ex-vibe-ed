@@ -20,6 +20,7 @@
 
 	import { slide } from 'svelte/transition';
 	import { page } from '$app/stores';
+	import { resolveExSettings } from '$lib/utils/exSettings';
 	import { goto } from '$app/navigation';
 
 	import ShareChatModal from '../chat/ShareChatModal.svelte';
@@ -59,6 +60,9 @@
 	export let chat: any;
 	export let history: any;
 	export let title = '';
+	// Hide the chat title over the transcript (OpenWebVibes setting). The h1 still exists for
+	// screen readers via aria; it is just not painted over the message text while scrolling.
+	$: hideChatTitle = resolveExSettings($settings).hideChatTitle === true;
 	export let tabbed = false;
 	export let tabTitleEditor: Snippet | undefined = undefined;
 	export let tabActions: Snippet | undefined = undefined;
@@ -345,7 +349,9 @@
 								{@render renderTitleEditor()}
 							{:else}
 								<h1
-									class="min-w-0 truncate md:py-1 text-left text-[0.9375rem] font-normal text-gray-700 dark:text-gray-300"
+									class="min-w-0 truncate md:py-1 text-left text-[0.9375rem] font-normal text-gray-700 dark:text-gray-300 {hideChatTitle
+										? 'sr-only'
+										: ''}"
 								>
 									{title || chat?.chat?.title || $i18n.t('New Chat')}
 								</h1>

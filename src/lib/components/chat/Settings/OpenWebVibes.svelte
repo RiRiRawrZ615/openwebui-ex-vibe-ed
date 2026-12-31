@@ -335,6 +335,36 @@
 			</UserSettingRow>
 		</UserSettingSection>
 
+		<UserSettingSection title="Appearance">
+			<UserSettingRow
+				let:labelId
+				label="Borderless panels"
+				description="Hide the hairline borders the app draws around cards, menus and inputs. Focus outlines stay so keyboard navigation is still visible."
+			>
+				<Switch
+					state={ex.noBorders !== false}
+					ariaLabelledbyId={labelId}
+					on:change={(e) => {
+						saveEx({ noBorders: e.detail });
+					}}
+				/>
+			</UserSettingRow>
+			<UserSettingRow
+				let:labelId
+				label="Hide chat title"
+				description="Do not draw the chat title over the transcript, where it overlaps text while scrolling. The title stays in the sidebar and tab."
+			>
+				<Switch
+					state={ex.hideChatTitle === true}
+					ariaLabelledbyId={labelId}
+					on:change={(e) => {
+						saveEx({ hideChatTitle: e.detail });
+					}}
+				/>
+			</UserSettingRow>
+		</UserSettingSection>
+
+
 		<UserSettingSection title={$i18n.t('settings.personal.vibes.sections.ui.title')}>
 			<p class="mb-2 text-[0.6875rem] text-gray-500 dark:text-gray-400">
 				{$i18n.t('settings.personal.vibes.ui.plugins.description')}

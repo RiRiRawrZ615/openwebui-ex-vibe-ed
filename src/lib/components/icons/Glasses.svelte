@@ -1,45 +1,14 @@
 <script lang="ts">
-	export let className = 'w-4 h-4';
+	export let className = 'size-4';
 	export let strokeWidth = '1.5';
 </script>
 
 <svg
-	class={className}
 	aria-hidden="true"
 	xmlns="http://www.w3.org/2000/svg"
-	stroke-width={strokeWidth}
-	fill="none"
-	stroke="currentColor"
 	viewBox="0 0 24 24"
+	fill="currentColor"
+	class={className}
 >
-	<!-- Left lens -->
-	<path
-		d="M2 14
-		   C2 16.2091 3.79086 18 6 18
-		   C8.20914 18 10 16.2091 10 14
-		   C10 11.7909 8.20914 10 6 10
-		   C3.79086 10 2 11.7909 2 14Z"
-		stroke-linecap="round"
-		stroke-linejoin="round"
-	/>
-
-	<!-- Right lens -->
-	<path
-		d="M14 14
-		   C14 16.2091 15.7909 18 18 18
-		   C20.2091 18 22 16.2091 22 14
-		   C22 11.7909 20.2091 10 18 10
-		   C15.7909 10 14 11.7909 14 14Z"
-		stroke-linecap="round"
-		stroke-linejoin="round"
-	/>
-
-	<!-- Left temple (side-mounted) -->
-	<path d="M2 14L0.8 14.4" stroke-linecap="round" />
-
-	<!-- Right temple (side-mounted) -->
-	<path d="M22 14L23.2 14.4" stroke-linecap="round" />
-
-	<!-- Bridge -->
-	<path d="M14 14H10" stroke-linecap="round" stroke-linejoin="round" />
+	<path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/> <path fill-rule="evenodd" d="M1.323 11.447C2.811 6.976 7.028 3.75 12.001 3.75c4.97 0 9.185 3.223 10.675 7.69.12.362.12.752 0 1.113-1.487 4.471-5.705 7.697-10.677 7.697-4.97 0-9.186-3.223-10.675-7.69a1.762 1.762 0 0 1 0-1.113ZM17.25 12a5.25 5.25 0 1 1-10.5 0 5.25 5.25 0 0 1 10.5 0Z" clip-rule="evenodd"/>
 </svg>

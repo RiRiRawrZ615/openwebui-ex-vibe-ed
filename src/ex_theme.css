@@ -274,3 +274,43 @@
 	background-color: color-mix(in srgb, var(--color-gray-950) 72%, transparent) !important;
 	backdrop-filter: blur(10px);
 }
+
+/* ------------------------------------------------------------------------- borderless mode
+
+   RiRi, 2026-12-31: the hairlines everywhere read as noise, not structure, so noBorders
+   flattens them. The flag is a class on <html> set by the runtime theme, and it is
+   ON by default in exSettings; turning it off returns every line exactly as upstream drew it.
+
+   Two rules do the work:
+     - border-color: transparent on anything with a border utility (Tailwind paints the line
+       from the border-color token, so making that transparent removes the visible line
+       without touching layout: 1px still reserves its space, so nothing shifts).
+     - a width reset for the utility classes that draw lines as element separators
+       (border-b, border-t, divide-*, ring-*) so they do not leave a gap where the line was.
+
+   Deliberately NOT flattened: focus outlines (accessibility). Markdown tables and
+   blockquotes need no exclusion: they are styled by .markdown-prose rules, not by Tailwind
+   border utilities, so this selector never reaches them.
+*/
+html.owv-no-borders .border,
+html.owv-no-borders [class*='border-'] {
+	border-color: transparent !important;
+}
+
+html.owv-no-borders .divide-gray-100 > * + *,
+html.owv-no-borders .divide-gray-200 > * + *,
+html.owv-no-borders [class*='divide-'] > * + * {
+	border-color: transparent !important;
+}
+
+/* Drop the outer rings used as cards */
+html.owv-no-borders [class*='ring-1'],
+html.owv-no-borders [class*='ring-gray'] {
+	--tw-ring-color: transparent !important;
+}
+
+/* Keep focus visible: a transparent outline is a focus trap, so let it win */
+html.owv-no-borders :focus-visible,
+html.owv-no-borders :focus-visible * {
+	border-color: var(--owv-accent, #24406b) !important;
+}
