@@ -44,7 +44,10 @@ html {
 
 code {
 	/* white-space-collapse: preserve !important; */
-	overflow-x: auto;
+	/* NOTE: this used to be `overflow-x: auto`, which put a horizontal scrollbar on every
+	   <code> in the app: inline code spans, highlighted tokens inside a fence, and the fence
+	   body itself. Inside a fence the wrapping rule in `.owv-code-fence code` already
+	   handles long lines, so the scrollbar was pure noise. Scoped to the fences that opt in. */
 	width: auto;
 }
 
@@ -449,6 +452,9 @@ body > iframe[id^='imermaid-'] {
 	max-height: 70vh;
 	overflow-y: auto;
 	overflow-x: hidden;
+	/* No horizontal scrollbar: the fence wraps, so there is nothing to scroll sideways.
+	   overflow-x stays explicit so a long unbreakable line cannot widen the fence. */
+	max-width: 100%;
 	scrollbar-width: thin;
 	scrollbar-color: rgba(100, 116, 139, 0.55) transparent;
 }

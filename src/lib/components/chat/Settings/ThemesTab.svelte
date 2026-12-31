@@ -121,7 +121,7 @@
 				value={ex.themeName}
 				aria-label={$i18n.t('settings.personal.vibes.theme.name.label')}
 				on:change={(e) => saveEx({ themeName: e.target.value })}
-				class="h-7 w-48 rounded-lg border border-gray-100/50 bg-gray-50/40 px-2 text-xs text-gray-700 outline-hidden focus:border-blue-400 dark:border-white/[0.04] dark:bg-white/[0.03] dark:text-gray-300"
+				class="h-7 w-full max-w-48 min-w-0 rounded-lg border border-gray-100/50 bg-gray-50/40 px-2 text-xs text-gray-700 outline-hidden focus:border-blue-400 dark:border-white/[0.04] dark:bg-white/[0.03] dark:text-gray-300"
 			/>
 		</UserSettingRow>
 
@@ -135,7 +135,7 @@
 						id={`${labelId}-control`}
 						value={ex[key]}
 						aria-label={$i18n.t(`settings.personal.vibes.theme.${part}.label`)}
-						class="h-7 w-24 rounded-lg border border-gray-100/50 bg-gray-50/40 px-2 text-xs font-mono text-gray-700 outline-hidden focus:border-blue-400 dark:border-white/[0.04] dark:bg-white/[0.03] dark:text-gray-300"
+						class="h-7 w-full max-w-24 min-w-0 rounded-lg border border-gray-100/50 bg-gray-50/40 px-2 text-xs font-mono text-gray-700 outline-hidden focus:border-blue-400 dark:border-white/[0.04] dark:bg-white/[0.03] dark:text-gray-300"
 						on:change={(e) => saveEx({ [key]: e.target.value })}
 					/>
 					<span
@@ -156,7 +156,7 @@
 				id={`${labelId}-control`}
 				value={ex.themeGradient.join(', ')}
 				aria-label={$i18n.t('settings.personal.vibes.theme.gradient.label')}
-				class="h-7 w-48 rounded-lg border border-gray-100/50 bg-gray-50/40 px-2 text-xs font-mono text-gray-700 outline-hidden focus:border-blue-400 dark:border-white/[0.04] dark:bg-white/[0.03] dark:text-gray-300"
+				class="h-7 w-full max-w-48 min-w-0 rounded-lg border border-gray-100/50 bg-gray-50/40 px-2 text-xs font-mono text-gray-700 outline-hidden focus:border-blue-400 dark:border-white/[0.04] dark:bg-white/[0.03] dark:text-gray-300"
 				on:change={(e) =>
 					saveEx({ themeGradient: e.target.value.split(',').map((s) => s.trim()) })}
 			/>
@@ -176,7 +176,7 @@
 				value={ex.themeAdjust}
 				aria-label={$i18n.t('settings.personal.vibes.theme.adjust.label')}
 				on:change={(e) => saveEx({ themeAdjust: Number(e.target.value) })}
-				class="w-48 accent-blue-600"
+				class="w-full max-w-48 min-w-0 accent-blue-600"
 			/>
 			<span class="text-xs font-mono text-gray-500">{ex.themeAdjust}</span>
 		</UserSettingRow>
@@ -193,7 +193,7 @@
 				placeholder="https:// or a path inside the allowed roots"
 				on:change={(e) => saveEx({ themeWallpaper: e.target.value })}
 				aria-label={$i18n.t('settings.personal.vibes.theme.wallpaper.label')}
-				class="h-7 w-48 rounded-lg border border-gray-100/50 bg-gray-50/40 px-2 text-xs text-gray-700 outline-hidden focus:border-blue-400 dark:border-white/[0.04] dark:bg-white/[0.03] dark:text-gray-300"
+				class="h-7 w-full max-w-48 min-w-0 rounded-lg border border-gray-100/50 bg-gray-50/40 px-2 text-xs text-gray-700 outline-hidden focus:border-blue-400 dark:border-white/[0.04] dark:bg-white/[0.03] dark:text-gray-300"
 			/>
 		</UserSettingRow>
 
@@ -209,7 +209,7 @@
 				placeholder="static/ex_assets/icon.png"
 				on:change={(e) => saveEx({ themeIcon: e.target.value })}
 				aria-label={$i18n.t('settings.personal.vibes.theme.icon.label')}
-				class="h-7 w-48 rounded-lg border border-gray-100/50 bg-gray-50/40 px-2 text-xs font-mono text-gray-700 outline-hidden focus:border-blue-400 dark:border-white/[0.04] dark:bg-white/[0.03] dark:text-gray-300"
+				class="h-7 w-full max-w-48 min-w-0 rounded-lg border border-gray-100/50 bg-gray-50/40 px-2 text-xs font-mono text-gray-700 outline-hidden focus:border-blue-400 dark:border-white/[0.04] dark:bg-white/[0.03] dark:text-gray-300"
 			/>
 		</UserSettingRow>
 

@@ -178,7 +178,7 @@
 				description={$i18n.t('settings.personal.vibes.tokenSource.description')}
 			>
 				<div class="flex gap-1">
-					{#each ['engine', 'live', 'both'] as option}
+					{#each ['engine', 'live'] as option}
 						<button
 							class="rounded-lg px-2 py-1 text-xs cursor-pointer {ex.statsTokenSource === option
 								? 'bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-gray-100'
@@ -186,11 +186,9 @@
 							on:click={() => saveEx({ statsTokenSource: option })}
 						title={option === 'live'
 							? 'Live arrival rate only: measured as chunks arrive, updates in milliseconds. This is the fast one.'
-							: option === 'engine'
-								? "The engine's own rate from its log, which updates about once a second and lags. This is the slow one."
-								: 'Both rates side by side. They are different measurements and will differ on a tool-heavy turn.'}
+							: "The engine's own rate from its log, which updates about once a second and lags. This is the slow one."}
 						>
-							{option === 'live' ? 'live (fast)' : option === 'engine' ? 'engine (slow)' : 'both'}
+							{option === 'live' ? 'live (fast)' : 'engine (slow)'}
 						</button>
 					{/each}
 				</div>

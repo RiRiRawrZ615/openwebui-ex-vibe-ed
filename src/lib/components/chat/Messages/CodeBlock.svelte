@@ -626,7 +626,7 @@
 								stderr ||
 								result) &&
 								'border-bottom-left-radius: 0px; border-bottom-right-radius: 0px;'}"><code
-								class="language-{lang} rounded-t-none whitespace-pre text-sm"
+								class="language-{lang} rounded-t-none whitespace-pre-wrap break-words text-sm"
 								>{#if highlightedHtml !== null}{@html highlightedHtml}{:else}{code}{/if}</code
 							></pre>
 					{/if}

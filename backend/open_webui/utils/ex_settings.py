@@ -67,6 +67,10 @@ DEFAULTS = {
     # Hide the chat title drawn over the transcript while scrolling. Optional because some
     # people like seeing what chat they are in.
     "hideChatTitle": False,
+    # User bubbles. On by default. Off draws every message as plain full-width text,
+    # which some people prefer for a transcript-style read. A display preference, so it
+    # lives here rather than in the stock chatBubble setting.
+    "userBubbles": True,
     "ragMemory": True,           # index this chat and retrieve relevant passages
     "ragTopK": 6,                # passages returned per turn
     "ragMaxChars": 4000,         # character budget for the retrieved block
@@ -300,6 +304,11 @@ def resolve_ex_settings(user: Any, form_data: dict | None = None) -> dict:
         for key, value in raw.items():
             if key in merged:
                 merged[key] = value
+    # One counter or the other, never both (RiRi, 2026-12-31). A stored 'both' is a legacy
+    # value from before this was decided; it degrades to the engine counter rather than
+    # drawing two rates for the same idea on one row.
+    if merged.get("statsTokenSource") not in ("engine", "live"):
+        merged["statsTokenSource"] = "engine"
     # RiRi's hard rule, 2026-12-11: nothing in this fork shrinks, slides, sheds, evicts,
     # trims, or rebuilds the prompt, and no context-pressure text enters it. These lines run
     # after the merge, so neither the settings UI nor per-chat form_data can switch a

@@ -118,6 +118,8 @@
 	import Terminal from '../icons/Terminal.svelte';
 	import IntegrationsMenu from './MessageInput/IntegrationsMenu.svelte';
 	import TerminalMenu from './MessageInput/TerminalMenu.svelte';
+	import ContextWheel from './ContextWheel.svelte';
+	import TokRate from './TokRate.svelte';
 	import Component from '../icons/Component.svelte';
 	import PlusAlt from '../icons/PlusAlt.svelte';
 	import Dropdown from '../common/Dropdown.svelte';
@@ -580,17 +582,45 @@
 		}, 1600);
 	};
 
+	// The wheel needs a denominator. `threshold` comes from the compaction feature, which is
+	// off in this fork, so the ring had nothing to fill against and never drew. Fall back to
+	// the selected model's real context window, which is what the ring is actually a share of.
+	$: modelWindow = (() => {
+		const ids = [atSelectedModel?.id, ...selectedModels].filter(Boolean);
+		for (const id of ids) {
+			const m = $models.find((x) => x.id === id);
+			const n = Number(m?.info?.meta?.n_ctx ?? m?.info?.params?.n_ctx ?? 0);
+			if (Number.isFinite(n) && n > 0) return n;
+		}
+		return null;
+	})();
+
 	$: statusContextUsage = contextUsage ?? getLocalContextUsage(history, $settings?.system ?? '');
-	$: contextHasThreshold = Number(statusContextUsage?.threshold) > 0;
+	$: contextThresholdValue = Number(statusContextUsage?.threshold) > 0
+		? Number(statusContextUsage.threshold)
+		: (modelWindow ?? 0);
+	$: contextHasThreshold = contextThresholdValue > 0;
 	$: contextPercent = contextHasThreshold
-		? Math.max(0, Math.round(statusContextUsage?.percent ?? 0))
+		? (Number(statusContextUsage?.threshold) > 0
+				? Math.max(0, Math.round(statusContextUsage?.percent ?? 0))
+				: Math.max(
+						0,
+						Math.min(
+							100,
+							Math.round(
+								((statusContextUsage?.estimated_tokens || statusContextUsage?.tokens || 0) /
+									contextThresholdValue) *
+									100
+							)
+						)
+					))
 		: null;
 	$: contextTokens = formatTokenCount(
 		statusContextUsage?.estimated_tokens || statusContextUsage?.tokens || 0
 	);
 	$: contextValue = statusContextUsage
 		? contextHasThreshold
-			? `${contextPercent}% ${contextTokens}/${formatTokenCount(statusContextUsage.threshold)}`
+			? `${contextPercent}% ${contextTokens}/${formatTokenCount(contextThresholdValue)}`
 			: `${contextTokens} ${$i18n.t('tokens')}`
 		: $i18n.t('unknown');
 	$: contextBarPercent = contextHasThreshold ? Math.min(contextPercent, 100) : 0;
@@ -1980,6 +2010,21 @@
 							</button>
 						</div>
 					{/if}
+
+					<!-- Engine phase readout.
+					     Mounted the same way the navbar mounts its own gradient block: absolutely,
+					     from inside the relative wrapper, so the element is not a layout
+					     participant. The old markup was a normal flow div with justify-end
+					     (`<div class="px-2 pb-1 flex justify-end">`) around the chip, and THAT div
+					     painted a full-width band under the chip. Removing the div alone made the
+					     chip vanish with it, because the div was also the flow anchor. Anchoring the
+					     chip directly to this relative parent removes the band and keeps the chip. -->
+					<div
+						class="pointer-events-none absolute -top-9 inset-x-0 z-20 flex items-center justify-end gap-1.5 px-1"
+					>
+						<TokRate />
+						<EnginePulse />
+					</div>
 				</div>
 			</div>
 		</div>
@@ -2036,15 +2081,6 @@
 								}
 							}}
 						/>
-					</div>
-					<!-- Engine phase readout. ABOVE the composer box, on its own line.
-					     It has now been in all three places, so: INSIDE the box it read as a control and
-					     clipped to "engine i..." on a phone; BELOW the box it sat between the composer
-					     and the licence footer, which reads as part of the input's trailing area. Above
-					     the box is where a status belongs: it describes the conversation, not the input,
-					     and it is the last thing read before typing. -->
-					<div class="px-2 pb-1 flex justify-end">
-						<EnginePulse />
 					</div>
 					<form
 						class="w-full flex flex-col gap-1.5 {recording ? 'hidden' : ''}"
@@ -2882,6 +2918,35 @@
 												disabled={generating ||
 													(!!history?.currentId &&
 														history.messages[history.currentId]?.done != true)}
+											/>
+										{/if}
+
+										<!-- Total context window as a filling ring, right of the terminal icon.
+										     It used to be a ctx chip in the stats row under the message, where the
+										     figure was easy to miss and, worse, was one of the chips that
+										     bounced on every stream update. Here it is out of that row entirely.
+										     The percentage is the ring; the numbers are behind a click, which is
+										     the same panel the status entry opens. No numbers are drawn next to
+										     the ring, so nothing here can be mistaken for a leftover chip. -->
+										{#if contextHasThreshold}
+											<ContextWheel
+												percent={contextPercent ?? 0}
+												tokens={contextTokens}
+												window={formatTokenCount(contextThresholdValue)}
+												title={contextValue}
+												on:click={() => {
+													showStatusPanel = true;
+												}}
+											/>
+										{:else if statusContextUsage?.tokens}
+											<ContextWheel
+												percent={0}
+												tokens={contextTokens}
+												window={''}
+												title={contextValue}
+												on:click={() => {
+													showStatusPanel = true;
+												}}
 											/>
 										{/if}
 

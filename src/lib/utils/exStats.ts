@@ -339,19 +339,11 @@ export function statChips(
 		}
 	}
 
-	if (stats['input_tokens'] !== undefined)
-		chips.push({
-			label: 'in',
-			value: groupDigits(stats['input_tokens']),
-			title: 'Prompt tokens sent'
-		});
-
-	if (stats['cached_tokens'])
-		chips.push({
-			label: 'cache',
-			value: groupDigits(stats['cached_tokens']),
-			title: 'Prompt tokens served from the KV cache'
-		});
+	// `in`, `cache` and `t` were removed on RiRi's word (2026-12-31): on a stopped message they
+	// read `in 59,134  cache 59,117  t 23.6s`, which says nothing a reader can act on and only
+	// appeared because a stopped turn still carries its partial usage block. The window fill
+	// already lives on the ctx chip, so the prompt size is not lost, and the generation time
+	// is a number nobody reads. The rate chips below stay: those describe the reply.
 
 	// The rate chips were not gated at all, which is why both counters always appeared no matter what
 	// the source setting said. The token figures respected the choice and the rates did not, so the row
@@ -373,13 +365,6 @@ export function statChips(
 			label: 'prefill',
 			value: oneDecimal(stats['prompt_per_second']),
 			title: 'Prompt processing rate'
-		});
-
-	if (stats['wall_seconds'])
-		chips.push({
-			label: 't',
-			value: `${oneDecimal(stats['wall_seconds'])}s`,
-			title: 'Total generation time'
 		});
 
 	return chips;

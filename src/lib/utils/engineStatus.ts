@@ -136,24 +136,10 @@ export function engineChips(value: EngineStatusResponse | null, settings: Record
 	const source = settings?.statsTokenSource ?? 'both';
 	// The window fill is carried state, not a live rate, so it is shown whether or not the log is
 	// currently ticking. It answers "how full is this chat" and that does not go stale.
-	if (source === 'engine' || source === 'both') {
-		const fill = value.fill;
-		if (fill?.fill && fill.window) {
-			// The window fill, which only grows across a chat. That is what makes it a window
-			// measurement rather than a turn measurement.
-			chips.push({
-				label: 'ctx',
-				value: `${fill.fill.toLocaleString('en-US')}/${fill.window.toLocaleString('en-US')}`,
-				title: `Window fill, source ${fill.source}. 'engine' is the size of the request the engine read; 'carried' is the last request size plus this turn's output; 'estimate' is the message list only. Not the generation budget`
-			});
-		} else if (status.tokens !== undefined && value.ceiling?.value) {
-			chips.push({
-				label: 'ctx',
-				value: `${status.tokens.toLocaleString('en-US')}/${value.ceiling.value.toLocaleString('en-US')}`,
-				title: `Tokens produced in this turn against the engine's configured window (${value.ceiling.source}). No request size has been read yet, so this is not the window fill`
-			});
-		}
-	}
+	// The ctx chip was removed from this row (RiRi, 2026-12-31). The window fill is now the
+	// filling ring beside the terminal icon in the composer, and its numbers are behind a
+	// click on that ring. Keeping the chip here as well put the same figure in two places,
+	// and this one lived in the stats row that bounces under the streaming message.
 
 	// The eta chip only ever shows a figure for prefill, which is the one phase where the engine
 	// prints the size of the work left. During thinking and answering the budget is a cap and not an

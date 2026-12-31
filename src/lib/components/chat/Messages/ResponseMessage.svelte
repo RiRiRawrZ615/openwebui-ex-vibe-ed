@@ -8,7 +8,7 @@
 	import TrashIcon from '$lib/components/layout/Sidebar/icons/Trash.svelte';
 	import ChevronRightIcon from '$lib/components/layout/Sidebar/icons/ChevronRight.svelte';
 	import { resolveLocalizedFunction } from '$lib/utils/localizedContent';
-	import { functions as localizedFunctions } from '$lib/stores';
+	import { functions as localizedFunctions, liveTokRate } from '$lib/stores';
 	import { toast } from 'svelte-sonner';
 
 	import { createEventDispatcher, onDestroy } from 'svelte';
@@ -309,6 +309,9 @@
 			}
 			liveElapsedSec = Math.max(0, (Date.now() - liveStartMs) / 1000);
 			liveRate = exArrival.record(liveTokenCount);
+			// Publish to the composer chip. Only the live message writes this, so two streams
+			// cannot fight over it: whichever message is actually streaming is the last writer.
+			liveTokRate.set(liveRate);
 		}
 	};
 
@@ -340,6 +343,7 @@
 	$: if (message?.done) {
 		liveStartMs = null;
 		liveElapsedSec = 0;
+		liveTokRate.set(0);
 	}
 	onDestroy(() => {
 		if (exStatsTimer) clearTimeout(exStatsTimer);
@@ -921,8 +925,15 @@
 				<ContextCompactionLabel summary={message.contextSummary} {compactPreview} />
 			{/if}
 
-			<div>
-				<div class="chat-{message.role} w-full min-w-full">
+			<div class="w-full">
+				<!-- Mirrors the user bubble: the user side is a max-w-[90%] bubble pushed to the
+				     right (justify-end), so the assistant side is the same bubble pushed to the
+				     left (justify-start). It used to be `w-full min-w-full`, which made every
+				     reply span the full column and read as centred text rather than a bubble. -->
+				<div
+					class="chat-{message.role} {($settings?.chatBubble ?? true)
+						? 'max-w-[90%]'
+						: 'w-full'} min-w-0">
 					<div>
 						{#if model?.info?.meta?.capabilities?.status_updates ?? true}
 							<StatusHistory statusHistory={message?.statusHistory} />

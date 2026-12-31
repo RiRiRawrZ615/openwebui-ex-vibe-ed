@@ -2,7 +2,9 @@
 // Python resolver exactly; if one changes, change the other. The Python side is the
 // tested one (Code/vibe-ed/test_ex_settings.py).
 
-export type TokenSource = 'engine' | 'live' | 'both';
+// One or the other, never both. Showing two rates for the same idea on one row was the
+// thing RiRi asked to be removed: pick which counter to trust and show that one.
+export type TokenSource = 'engine' | 'live';
 
 export type ExSettings = {
 	enabled: boolean;
@@ -20,6 +22,7 @@ export type ExSettings = {
 	memoryBlockChars: number;
 	noBorders: boolean;
 	hideChatTitle: boolean;
+	userBubbles: boolean;
 	ragMemory: boolean;
 	ragTopK: number;
 	ragMaxChars: number;
@@ -119,6 +122,7 @@ export const EX_DEFAULTS: ExSettings = {
 	memoryBlockChars: 0,
 	noBorders: true,
 	hideChatTitle: false,
+	userBubbles: true,
 	ragMemory: true,
 	ragTopK: 6,
 	ragMaxChars: 4000,
@@ -218,6 +222,11 @@ export function resolveExSettings(settings: any): ExSettings {
 				(merged as any)[key] = value;
 			}
 		}
+	}
+	// One counter or the other, never both. A stored 'both' is a legacy value from before
+	// this was decided, so it degrades to the engine counter instead of drawing two rates.
+	if (merged.statsTokenSource !== 'engine' && merged.statsTokenSource !== 'live') {
+		merged.statsTokenSource = 'engine';
 	}
 	return merged;
 }
