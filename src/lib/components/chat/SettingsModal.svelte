@@ -27,8 +27,6 @@
 	import ArchivedChats from './Settings/ArchivedChats.svelte';
 	import Personalization from './Settings/Personalization.svelte';
 	import OpenWebVibes from './Settings/OpenWebVibes.svelte';
-	import Help from './Settings/Help.svelte';
-	import SetupTab from './Settings/SetupTab.svelte';
 	import ThemesTab from './Settings/ThemesTab.svelte';
 	import ExSlotHost from '../ex/ExSlotHost.svelte';
 	import Search from '../icons/Search.svelte';
@@ -40,11 +38,9 @@
 	import UserCircle from '../icons/UserCircle.svelte';
 	import SoundHigh from '../icons/SoundHigh.svelte';
 	import InfoCircle from '../icons/InfoCircle.svelte';
-	import QuestionMarkCircle from '../icons/QuestionMarkCircle.svelte';
 	import WrenchAlt from '../icons/WrenchAlt.svelte';
 	import Face from '../icons/Face.svelte';
 	import Sparkles from '../icons/Sparkles.svelte';
-	import Wrench from '../icons/Wrench.svelte';
 	import AppNotification from '../icons/AppNotification.svelte';
 	import AdjustmentsHorizontal from '../icons/AdjustmentsHorizontal.svelte';
 	import ArchiveBox from '../icons/ArchiveBox.svelte';
@@ -248,22 +244,6 @@
 			titleKey: 'settings.personal.vibes.title',
 			title: $i18n.t('settings.personal.vibes.title'),
 			searchPrefixes: ['settings.personal.vibes.']
-		},
-		{
-			id: 'help',
-			titleKey: 'settings.personal.help.title',
-			title: $i18n.t('settings.personal.help.title'),
-			// The help content is written in the component, not in the locale, so the settings search
-			// cannot index its questions. The tab is reachable by searching for its title.
-			searchPrefixes: []
-		},
-		{
-			id: 'setup',
-			titleKey: 'settings.personal.setup.title',
-			title: $i18n.t('settings.personal.setup.title'),
-			// 'settings.personal.vibes.sections.import' was dropped with the database import
-			// section: it wrote into the chat tables, and a settings tab must not do that.
-			searchPrefixes: ['settings.personal.vibes.sections.install', 'settings.personal.vibes.setup']
 		},
 		{
 			id: 'themes',
@@ -601,11 +581,12 @@
 	containerClassName="p-4 sm:p-6 lg:p-8"
 	className="!w-[calc(100vw-2rem)] sm:!w-[calc(100vw-3rem)] lg:!w-[calc(100vw-4rem)] h-[calc(100dvh-4rem)] max-h-[calc(100dvh-4rem)] flex flex-col md:flex-row bg-white dark:bg-gray-900 rounded-4xl overflow-hidden"
 	ariaLabel={$i18n.t('Settings')}
+	borderless
 	bind:show={modalShow}
 >
 	<nav
 		id="settings-tabs-container"
-		class="shrink-0 min-w-0 md:min-h-0 flex flex-col border-b md:border-b-0 md:border-r border-gray-100/30 dark:border-white/[0.02] md:w-[15rem]"
+		class="shrink-0 min-w-0 md:min-h-0 flex flex-col md:w-[15rem]"
 	>
 		<div class="flex items-center gap-1 m-1 md:mb-0 shrink-0">
 			<button
@@ -784,32 +765,6 @@
 							>
 								<Sparkles className="size-3.5" strokeWidth="2" />
 								<span>{$i18n.t('settings.personal.vibes.title')}</span>
-							</button>
-						{:else if tabId === 'help'}
-							<button
-								role="tab"
-								aria-controls="tab-help"
-								aria-selected={selectedTab === 'help'}
-								class={tabButtonClass(selectedTab === 'help')}
-								on:click={() => {
-									selectTab('help');
-								}}
-								>
-								<QuestionMarkCircle className="size-3.5" strokeWidth="2" />
-								<span>{$i18n.t('settings.personal.help.title')}</span>
-							</button>
-						{:else if tabId === 'setup'}
-							<button
-								role="tab"
-								aria-controls="tab-setup"
-								aria-selected={selectedTab === 'setup'}
-								class={tabButtonClass(selectedTab === 'setup')}
-								on:click={() => {
-									selectTab('setup');
-								}}
-							>
-								<Wrench className="size-3.5" strokeWidth="2" />
-								<span>{$i18n.t('settings.personal.setup.title')}</span>
 							</button>
 						{:else if tabId === 'themes'}
 							<button
@@ -1010,10 +965,6 @@
 					{saveSettings}
 					onSave={() => toast.success($i18n.t('Settings saved successfully!'))}
 				/>
-			{:else if selectedTab === 'help'}
-				<Help />
-			{:else if selectedTab === 'setup'}
-				<SetupTab {saveSettings} on:save={() => toast.success($i18n.t('Settings saved successfully!'))} />
 			{:else if selectedTab === 'themes'}
 				<ThemesTab {saveSettings} on:save={() => toast.success($i18n.t('Settings saved successfully!'))} />
 			{:else if selectedTab === 'audio'}
