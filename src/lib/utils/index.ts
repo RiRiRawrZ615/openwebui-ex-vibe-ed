@@ -26,7 +26,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url';
 import { marked } from 'marked';
 import markedExtension from '$lib/utils/marked/extension';
 import markedKatexExtension from '$lib/utils/marked/katex-extension';
-import hljs from 'highlight.js';
+import hljs from 'highlight.js/lib/common';
 import { decode } from 'html-entities';
 
 // Helper functions

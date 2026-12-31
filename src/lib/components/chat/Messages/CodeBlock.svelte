@@ -1,5 +1,5 @@
 <script lang="ts">
-	import hljs from 'highlight.js';
+	import hljs, { ensureLanguage } from '$lib/utils/hljs';
 	import { toast } from 'svelte-sonner';
 	import { getContext, onMount, tick, onDestroy } from 'svelte';
 	import type { Writable } from 'svelte/store';
@@ -68,6 +68,39 @@
 	let renderError: { type: 'diagram' | 'visualization'; detail: string } | null = null;
 
 	let highlightedCode = null;
+	// Lazy highlight: the common hljs build covers the 28 chat languages; anything rarer
+	// (dockerfile, powershell, latex, ...) is fetched on demand and then highlighted.
+	// Until it resolves, the raw code renders, which is what the old else branch did anyway.
+	let highlightedHtml = null;
+	let highlightedFor = '';
+	const highlightFor = async (raw: string, language: string) => {
+		const key = `${language}\u0000${raw}`;
+		if (highlightedFor === key) return;
+		highlightedFor = key;
+		const name = (language ?? '').trim();
+		try {
+			if (name && hljs.getLanguage(name)) {
+				// Common build: highlight synchronously so the first paint is already coloured,
+				// exactly like the old inline template call did.
+				highlightedHtml = hljs.highlight(raw, { language: name, ignoreIllegals: true }).value;
+				return;
+			}
+			// Rare language: fetch its definition on demand, then highlight. Until it lands
+			// the raw code stays on screen, which is what the old else branch rendered.
+			const ok = name && (await ensureLanguage(name));
+			if (!ok) {
+				highlightedHtml = null;
+				return;
+			}
+			const html = hljs.highlight(raw, { language: name, ignoreIllegals: true }).value;
+			if (highlightedFor === key) highlightedHtml = html;
+		} catch {
+			highlightedHtml = null;
+		}
+	};
+	$: if (_code !== undefined && lang !== undefined) {
+		highlightFor(_code, lang);
+	}
 	let executing = false;
 
 	let stdout = null;
@@ -594,10 +627,7 @@
 								result) &&
 								'border-bottom-left-radius: 0px; border-bottom-right-radius: 0px;'}"><code
 								class="language-{lang} rounded-t-none whitespace-pre text-sm"
-								>{#if lang && hljs.getLanguage(lang)}{@html hljs.highlight(code, {
-										language: lang,
-										ignoreIllegals: true
-									}).value}{:else}{code}{/if}</code
+								>{#if highlightedHtml !== null}{@html highlightedHtml}{:else}{code}{/if}</code
 							></pre>
 					{/if}
 				{:else}
