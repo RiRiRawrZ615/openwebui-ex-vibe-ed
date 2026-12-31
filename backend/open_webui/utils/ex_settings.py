@@ -44,6 +44,13 @@ DEFAULTS = {
     "reasoningRepeats": 0,      # 0 = never stop on a repeated reasoning opening
     "liveStats": True,           # tok/s during generation
     "showInfoIcon": False,       # the i icon repeats the stats row, so it is off by default
+    # Composer readout switches (2026-12-31). The status strip above the composer now carries
+    # several separate figures, and each one is its own toggle so an unwanted chip can be
+    # hidden without losing the rest. All default on, matching the chips' previous always-on
+    # behaviour.
+    "showTokRate": True,         # tok/s chip beside the engine pulse
+    "showContextRing": True,     # context ring + "68k/1M" beside the terminal icon
+    "showContextShort": True,    # the short xxk/xxM text beside the ring (edge of the ring itself)
     # Two token counters exist: the engine's own count read from the log, and the front-end's live
     # arrival count. They are different measurements, so the row shows one. "both" is available when
     # someone wants the two figures side by side and can tell them apart.
@@ -54,6 +61,23 @@ DEFAULTS = {
     # Per-chat retrieval memory. Keeps the original text outside the prompt in a local
     # vector index, and puts the few most relevant passages back on the next turn. This is
     # what survives a compaction: the digest shrinks the transcript, this keeps a copy.
+    # Memory block size. The user-side ceiling on how many characters of recalled memory
+    # reach the prompt each turn. This is a SIZE, not a rewrite: the memory block was
+    # already being built and tail-inserted; this only lets the user say how big it may be.
+    # 0 = use the server default (memories.recall_budget_chars, 28000). The window-share
+    # cap in add_memory_context still applies on top, so a big value cannot outgrow the
+    # engine's context on a smaller machine.
+    "memoryBlockChars": 0,
+    # Hide every hairline the app uses to separate panels. Washed out on the navy theme and
+    # RiRi asked for it off; one flag so it can come back.
+    "noBorders": True,
+    # Hide the chat title drawn over the transcript while scrolling. Optional because some
+    # people like seeing what chat they are in.
+    "hideChatTitle": False,
+    # User bubbles. On by default. Off draws every message as plain full-width text,
+    # which some people prefer for a transcript-style read. A display preference, so it
+    # lives here rather than in the stock chatBubble setting.
+    "userBubbles": True,
     "ragMemory": True,           # index this chat and retrieve relevant passages
     "ragTopK": 6,                # passages returned per turn
     "ragMaxChars": 4000,         # character budget for the retrieved block
@@ -287,6 +311,11 @@ def resolve_ex_settings(user: Any, form_data: dict | None = None) -> dict:
         for key, value in raw.items():
             if key in merged:
                 merged[key] = value
+    # One counter or the other, never both (RiRi, 2026-12-31). A stored 'both' is a legacy
+    # value from before this was decided; it degrades to the engine counter rather than
+    # drawing two rates for the same idea on one row.
+    if merged.get("statsTokenSource") not in ("engine", "live"):
+        merged["statsTokenSource"] = "engine"
     # RiRi's hard rule, 2026-12-11: nothing in this fork shrinks, slides, sheds, evicts,
     # trims, or rebuilds the prompt, and no context-pressure text enters it. These lines run
     # after the merge, so neither the settings UI nor per-chat form_data can switch a

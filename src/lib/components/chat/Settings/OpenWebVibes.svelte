@@ -160,6 +160,48 @@
 
 			<UserSettingRow
 				let:labelId
+				label="tok/s chip"
+				description="The tok/s figure beside the engine phase chip above the composer. It shows whichever counter the token source below picks. Off hides the chip entirely; the counter keeps running."
+			>
+				<Switch
+					state={ex.showTokRate !== false}
+					ariaLabelledbyId={labelId}
+					on:change={(e) => {
+						saveEx({ showTokRate: e.detail });
+					}}
+				/>
+			</UserSettingRow>
+
+			<UserSettingRow
+				let:labelId
+				label="Context ring"
+				description="The filling ring beside the terminal icon. Click it for the full used/total figures and the rest of the status panel. Off hides the ring; the figure is still computed."
+			>
+				<Switch
+					state={ex.showContextRing !== false}
+					ariaLabelledbyId={labelId}
+					on:change={(e) => {
+						saveEx({ showContextRing: e.detail });
+					}}
+				/>
+			</UserSettingRow>
+
+			<UserSettingRow
+				let:labelId
+				label="Context short figure"
+				description="The small '68k/1M' text beside the ring. Off leaves just the ring, so nothing numeric is drawn in the composer at all."
+			>
+				<Switch
+					state={ex.showContextShort !== false}
+					ariaLabelledbyId={labelId}
+					on:change={(e) => {
+						saveEx({ showContextShort: e.detail });
+					}}
+				/>
+			</UserSettingRow>
+
+			<UserSettingRow
+				let:labelId
 				label="Prefill eta"
 				description="Seconds of prompt left to read, during prefill only. There is no eta while the model is thinking or answering: the generation budget is a cap, not an expected length."
 			>
@@ -178,7 +220,7 @@
 				description={$i18n.t('settings.personal.vibes.tokenSource.description')}
 			>
 				<div class="flex gap-1">
-					{#each ['engine', 'live', 'both'] as option}
+					{#each ['engine', 'live'] as option}
 						<button
 							class="rounded-lg px-2 py-1 text-xs cursor-pointer {ex.statsTokenSource === option
 								? 'bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-gray-100'
@@ -186,11 +228,9 @@
 							on:click={() => saveEx({ statsTokenSource: option })}
 						title={option === 'live'
 							? 'Live arrival rate only: measured as chunks arrive, updates in milliseconds. This is the fast one.'
-							: option === 'engine'
-								? "The engine's own rate from its log, which updates about once a second and lags. This is the slow one."
-								: 'Both rates side by side. They are different measurements and will differ on a tool-heavy turn.'}
+							: "The engine's own rate from its log, which updates about once a second and lags. This is the slow one."}
 						>
-							{option === 'live' ? 'live (fast)' : option === 'engine' ? 'engine (slow)' : 'both'}
+							{option === 'live' ? 'live (fast)' : 'engine (slow)'}
 						</button>
 					{/each}
 				</div>
@@ -308,6 +348,62 @@
 				</select>
 			</UserSettingRow>
 		</UserSettingSection>
+
+		<UserSettingSection title="Memory">
+			<p class="mb-2 text-[0.6875rem] text-gray-500 dark:text-gray-400">
+				How much recalled memory reaches the prompt each turn. The block is always built
+				and placed before the newest turn; this only sets how large it may be.
+			</p>
+
+			<UserSettingRow
+				let:labelId
+				label="Memory block size"
+				description="Character budget for the memory block. 0 uses the server default (28000). Still capped by the engine's context window share, so a large value cannot outgrow a smaller machine."
+			>
+				<input
+					id={`${labelId}-control`}
+					type="number"
+					min="0"
+					step="1000"
+					class="w-24 rounded-lg border border-gray-100/50 bg-gray-50/40 px-2 py-1 text-right text-xs tabular-nums text-gray-700 outline-hidden dark:border-white/[0.04] dark:bg-white/[0.03] dark:text-gray-300"
+					value={ex.memoryBlockChars ?? 0}
+					on:change={(e) => {
+						const value = parseInt(e.currentTarget.value, 10);
+						saveEx({ memoryBlockChars: Number.isFinite(value) && value > 0 ? value : 0 });
+					}}
+				/>
+			</UserSettingRow>
+		</UserSettingSection>
+
+		<UserSettingSection title="Appearance">
+			<UserSettingRow
+				let:labelId
+				label="Borderless panels"
+				description="Hide the hairline borders the app draws around cards, menus and inputs. Focus outlines stay so keyboard navigation is still visible."
+			>
+				<Switch
+					state={ex.noBorders !== false}
+					ariaLabelledbyId={labelId}
+					on:change={(e) => {
+						saveEx({ noBorders: e.detail });
+					}}
+				/>
+			</UserSettingRow>
+			<UserSettingRow
+				let:labelId
+				label="Hide chat title"
+				description="Do not draw the chat title over the transcript, where it overlaps text while scrolling. The title stays in the sidebar and tab."
+			>
+				<Switch
+					state={ex.hideChatTitle === true}
+					ariaLabelledbyId={labelId}
+					on:change={(e) => {
+						saveEx({ hideChatTitle: e.detail });
+					}}
+				/>
+			</UserSettingRow>
+		</UserSettingSection>
+
 
 		<UserSettingSection title={$i18n.t('settings.personal.vibes.sections.ui.title')}>
 			<p class="mb-2 text-[0.6875rem] text-gray-500 dark:text-gray-400">

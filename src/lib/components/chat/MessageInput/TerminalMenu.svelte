@@ -18,7 +18,7 @@
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
 	import DropdownMenu from '$lib/components/common/DropdownMenu.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
-	import Cloud from '$lib/components/icons/Cloud.svelte';
+	import TerminalNotification from '$lib/components/icons/TerminalNotification.svelte';
 	import ChevronDown from '$lib/components/icons/ChevronDown.svelte';
 
 	const i18n = getContext('i18n');
@@ -144,7 +144,7 @@
 				aria-label={$selectedTerminalId && selectedLabel ? undefined : $i18n.t('Terminal')}
 				class={triggerClass}
 			>
-				<Cloud className="size-3.5" strokeWidth="2" />
+				<TerminalNotification className="size-3.5" strokeWidth="2" />
 
 				{#if $mobile}
 					<!-- Mobile: icon + chevron only; the name span is a wide intrinsically
@@ -165,7 +165,7 @@
 					aria-label={$selectedTerminalId && selectedLabel ? undefined : $i18n.t('Terminal')}
 					class={triggerClass}
 				>
-					<Cloud className="size-3.5" strokeWidth="2" />
+					<TerminalNotification className="size-3.5" strokeWidth="2" />
 
 					{#if $mobile}
 						<!-- Mobile: icon + chevron only; the name span is a wide intrinsically
@@ -220,14 +220,14 @@
 								type="button"
 								role="menuitemradio"
 								aria-checked={$selectedTerminalId === terminal.url}
-								class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-xl {$selectedTerminalId ===
+								class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-lg {$selectedTerminalId ===
 								terminal.url
 									? 'bg-gray-50/40 dark:bg-gray-800/40'
 									: 'hover:bg-gray-50/40 dark:hover:bg-gray-800/40'}"
 								on:click={() => selectDirect(terminal)}
 							>
 								<div class="flex flex-1 gap-2 items-center truncate">
-									<Cloud className="size-3.5 shrink-0" strokeWidth="2" />
+									<TerminalNotification className="size-3.5 shrink-0" strokeWidth="2" />
 									<span class="truncate"
 										>{terminal.name || terminal.url.replace(/^https?:\/\//, '')}</span
 									>
@@ -291,14 +291,14 @@
 								type="button"
 								role="menuitemradio"
 								aria-checked={$selectedTerminalId === terminal.id}
-								class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-xl {$selectedTerminalId ===
+								class="flex w-full justify-between gap-2 items-center h-[1.6875rem] px-2 text-[0.8125rem] font-normal cursor-pointer rounded-lg {$selectedTerminalId ===
 								terminal.id
 									? 'bg-gray-50/40 dark:bg-gray-800/40'
 									: 'hover:bg-gray-50/40 dark:hover:bg-gray-800/40'}"
 								on:click={() => selectSystem(terminal)}
 							>
 								<div class="flex flex-1 gap-2 items-center truncate">
-									<Cloud className="size-3.5 shrink-0" strokeWidth="2" />
+									<TerminalNotification className="size-3.5 shrink-0" strokeWidth="2" />
 									<span class="truncate">{terminal.name || $i18n.t('Terminal')}</span>
 								</div>
 								{#if $selectedTerminalId === terminal.id}

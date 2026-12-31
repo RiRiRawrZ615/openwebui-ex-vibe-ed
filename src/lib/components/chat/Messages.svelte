@@ -580,7 +580,12 @@
 				  where there is room. The files case keeps a touch more, because the attachment
 				  chips push content down.
 				-->
+				<!-- Room for the status strip (tok/s + engine pulse) which now floats just above the
+				     composer: it is absolutely positioned, so it takes no layout space and the list
+				     could otherwise scroll its last action buttons underneath it. Same idea as the
+				     old 72px spacer, but sized to the strip that actually overlaps. -->
 				<div class="pb-2 md:pb-4" />
+				<div class="h-10 md:h-12" aria-hidden="true" />
 				{#if bottomPadding}
 					<div class="pb-1 md:pb-2" />
 				{/if}

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from copy import deepcopy
-import hashlib
-import json
 import logging
 import re
 import time
@@ -465,43 +463,6 @@ class ChatStatsExport(BaseModel):
     tags: list[str] = []
     stats: AggregateChatStats
     chat: ChatBody
-
-
-def _normalized_user_text(message: dict) -> str:
-    """Whitespace-normalized text of a user message; '' when it carries none."""
-    content = message.get('content')
-    if isinstance(content, str):
-        text = content
-    elif isinstance(content, list):
-        text = '\n'.join(
-            str(block.get('text') or '')
-            for block in content
-            if isinstance(block, dict) and block.get('type') == 'text'
-        )
-        if not text:
-            text = '\n'.join(block for block in content if isinstance(block, str))
-    else:
-        text = ''
-    return re.sub(r'\s+', ' ', text).strip()
-
-
-def _user_message_fingerprint(message: dict) -> str | None:
-    """Stable fingerprint of a user message for duplicate detection.
-
-    Text is whitespace-normalized; attachment ids participate so the same text
-    with different attachments is not a duplicate. Returns None when the message
-    carries no text (image-only or empty sends are never deduped).
-    """
-    text = _normalized_user_text(message)
-    if not text:
-        return None
-    file_ids = sorted(
-        str(f.get('id'))
-        for f in (message.get('files') or [])
-        if isinstance(f, dict) and f.get('id')
-    )
-    payload = json.dumps([text, file_ids], ensure_ascii=False)
-    return hashlib.sha256(payload.encode('utf-8')).hexdigest()
 
 
 class ChatTable:
@@ -1500,64 +1461,6 @@ class ChatTable:
                 existing = messages.get(user_message_id)
                 if existing and existing.get('role') != 'user':
                     raise HTTPException(403, 'You can only regenerate replies to user messages.')
-                # Duplicate guard (zero-change resends): a resend that mints a fresh
-                # client message id would otherwise persist a second identical user
-                # row under the same parent, so the turn renders twice and gets
-                # answered twice. If this chat already carries a user message with
-                # the same fingerprint, the resend is a duplicate: block it so it
-                # never reaches the model. Same message id stays idempotent above.
-                # Runs inside the chat transaction lock, so simultaneous double-sends
-                # cannot race past each other.
-                fingerprint = _user_message_fingerprint(user_message)
-                if fingerprint is not None:
-                    for candidate_id, candidate in messages.items():
-                        if candidate_id == user_message_id or candidate.get('role') != 'user':
-                            continue
-                        if _user_message_fingerprint(candidate) != fingerprint:
-                            continue
-                        raise HTTPException(
-                            409,
-                            'Duplicate message blocked: an identical user message already '
-                            'exists in this chat. It was not sent again.',
-                        )
-                # Draft-replay guard. The 2026-12-14 incident: a cancelled turn left an
-                # empty shell, the input was not cleared, and the next send re-emitted
-                # the whole previously sent text with the user's follow-up appended
-                # (316 chars = the 90-char message + continuation), re-parented under
-                # the pre-send tip because client state had rewound. Exact dedupe
-                # cannot see this; the signature is that the most recent user message
-                # is a prefix of the incoming one. No length floor (RiRi, 2026-12-14:
-                # 'apply to ALL, do no discriminate'), a re-sent 'ok' is a replay too,
-                # and while an agent turn is running a user turn cannot legitimately be
-                # re-mitted at all, so any prefix of the latest user message is blocked.
-                user_rows = [(mid, m) for mid, m in messages.items() if m.get('role') == 'user']
-                if user_rows:
-                    latest_id, latest = max(user_rows, key=lambda kv: kv[1].get('timestamp') or 0)
-                    if latest_id != user_message_id:
-                        latest_text = _normalized_user_text(latest)
-                        incoming_text = _normalized_user_text(user_message)
-                        # OWV-EDIT-NOT-A-REPLAY-2026-12-14: a prefix match is only a
-                        # draft replay while the previous turn is STILL UNANSWERED.
-                        # Blocking every prefix match rejected genuine edits, because
-                        # an edit normally keeps the opening words. Once the latest
-                        # user turn has an assistant reply, an edited resend is a
-                        # normal new turn and must pass.
-                        previous_is_unanswered = not any(
-                            messages.get(child_id, {}).get('role') == 'assistant'
-                            for child_id in (latest.get('childrenIds') or [])
-                        )
-                        if (
-                            previous_is_unanswered
-                            and latest_text
-                            and incoming_text != latest_text
-                            and incoming_text.startswith(latest_text)
-                        ):
-                            raise HTTPException(
-                                409,
-                                'Duplicate message blocked: this message replays the text of '
-                                'the previous user message in this chat. Edit it into a new '
-                                'message or resend only the new part.',
-                            )
                 parent_id = existing.get('parentId') if existing else user_message.get('parentId')
                 if parent_id is not None and parent_id not in messages:
                     raise HTTPException(409, 'Parent message no longer exists.')

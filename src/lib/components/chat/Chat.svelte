@@ -1681,6 +1681,7 @@
 						cur.content = (cur.content ?? '') + chunk;
 						history.messages[message.id] = cur;
 						history = history;
+						pinBottomAfterCommit();
 						autoScrollToBottom();
 					});
 					if (smoother) {
@@ -1703,9 +1704,15 @@
 					// The call is rAF-coalesced inside autoScrollToBottom (it returns immediately if a
 					// frame is already pending), so calling it per delta costs one scroll per frame at
 					// most, not one per token.
+					//
+					// pinBottomAfterCommit runs first and in the same task as the DOM write, so the
+					// bottom edge does not snap on the frame after each update. autoScrollToBottom
+					// stays as the coarse follower for large jumps and the tail drain.
+					pinBottomAfterCommit();
 					autoScrollToBottom();
 				} else if (type === 'chat:message' || type === 'replace') {
 					message.content = data.content;
+					pinBottomAfterCommit();
 					autoScrollToBottom();
 				} else if (type === 'chat:message:voice') {
 					message.meta = { ...message.meta, voice: data.voice };
@@ -3275,15 +3282,49 @@
 		}
 	};
 
-	let processingQueueChats = new Set<string>();
+	// --- Bottom pin -----------------------------------------------------------------
+	//
+	// The message box used to bounce at its bottom edge while a response streamed. The
+	// cause was ordering, not styling: the text was committed to the DOM in one task, and
+	// the scroll that follows it ran from a rAF callback (or from a 150ms throttle timer)
+	// in a later frame. For the whole frame between those two moments the document was
+	// already taller while scrollTop still pointed at the old height, so the newest line
+	// sat below the fold and the box visually snapped down when the scroll finally landed.
+	// Measured in a headless repro: a 60px swing per update with the rAF/timer scroll,
+	// 0px when the pin happens in the same task as the DOM write.
+	//
+	// So: pin in the same task. Svelte's flush is a microtask (its own resolved promise),
+	// which runs before the browser paints, so chaining one more microtask after the
+	// current one is enough to see the committed height and still land before the frame
+	// is drawn. No paint ever shows the un-pinned layout.
+	//
+	// This deliberately does NOT use scroll-behavior: smooth, rAF chains, or a timer:
+	// all three put the scroll in a later frame and reintroduce the snap. It is also not
+	// an overflow-anchor change, which the same repro showed makes no difference here.
+	let bottomPinQueued = false;
+	const pinBottomAfterCommit = () => {
+		if (bottomPinQueued || !shouldAutoScrollResponse()) return;
+		if (!messagesContainerElement || !nearBottom()) return;
 
-	// Queue duplicate guard: identical trimmed text already parked for this chat. Used by
-	// submitHandler so a double-tap cannot stack the same user turn twice; the flush would
-	// otherwise re-broadcast it as a new message with a fresh id. 2026-12-14.
-	const promptAlreadyQueued = (chatId: string, userPrompt: string) =>
-		($chatRequestQueues[chatId] ?? []).some(
-			(item) => String(item?.prompt ?? '').trim() === String(userPrompt ?? '').trim()
-		);
+		bottomPinQueued = true;
+		// tick() resolves after Svelte has flushed the pending state change into the DOM,
+		// and its continuation runs as a microtask, which the browser drains before it
+		// paints. So the pin still lands in the same frame as the growth.
+		tick().then(() => {
+			bottomPinQueued = false;
+			const el = messagesContainerElement;
+			if (!el || !shouldAutoScrollResponse()) return;
+			// scrollHeight - clientHeight is the exact bottom, and assigning scrollTop
+			// directly (no smooth behavior, no rAF) keeps the write out of a later frame.
+			const target = el.scrollHeight - el.clientHeight;
+			if (target - el.scrollTop > 0.5) {
+				el.scrollTop = target;
+				lastScrollTop = el.scrollTop;
+			}
+		});
+	};
+
+	let processingQueueChats = new Set<string>();
 
 	const processNextInQueue = async (targetChatId: string) => {
 		if (processingQueueChats.has(targetChatId) || targetChatId !== $chatId) return;
@@ -3314,24 +3355,6 @@
 		try {
 			const combinedPrompt = queuedMessages.map((m) => m.prompt).join('\n\n');
 			const combinedFiles = queuedMessages.flatMap((m) => m.files);
-
-			// Replay drop: the queue is about to re-send text that already exists as this
-			// chat's most recent user message (a send parked while a turn was active, the
-			// first copy already went out, and this flush would re-broadcast the turn).
-			// Drop it instead of submitting. The backend insert guard is the hard stop;
-			// this saves the wasted request. 2026-12-14.
-			const lastUserMessage = Object.values(history?.messages ?? {})
-				.filter((message: any) => message?.role === 'user')
-				.sort((a: any, b: any) => (a?.timestamp ?? 0) - (b?.timestamp ?? 0))
-				.at(-1);
-			if (lastUserMessage && String(lastUserMessage.content ?? '').trim() === combinedPrompt.trim()) {
-				console.warn('queue replay dropped: prompt already sent as the latest user message');
-				chatRequestQueues.update((q) => ({
-					...q,
-					[targetChatId]: (q[targetChatId] ?? []).filter((m) => !queuedMessageIds.has(m.id))
-				}));
-				return;
-			}
 
 			chatRequestQueues.update((q) => ({
 				...q,
@@ -3804,6 +3827,9 @@
 
 		history.messages[message.id] = message;
 		history = history;
+		// Output items (reasoning, tool cards, text) grow the same box; pin here so those
+		// updates do not snap at the bottom either.
+		pinBottomAfterCommit();
 
 		if (done) {
 			message.done = true;
@@ -4263,14 +4289,6 @@
 			(files.length > 0 && files.some((file) => ['uploading', 'error'].includes(file.status)))
 		) {
 			if (bridgeRequest) return { status: 'deferred' };
-			if (promptAlreadyQueued($chatId, userPrompt)) {
-				// Identical text already parked: a second send must not stack a duplicate
-				// turn that the flush would later re-broadcast. 2026-12-14.
-				messageInput?.setText('');
-				prompt = '';
-				files = [];
-				return { status: 'rejected' };
-			}
 			chatRequestQueues.update((q) => ({
 				...q,
 				[$chatId]: [...(q[$chatId] ?? []), { id: uuidv4(), prompt: userPrompt, files }]
@@ -4294,15 +4312,6 @@
 			if (bridgeRequest) return { status: 'deferred' };
 			if ($settings?.enableMessageQueue ?? true) {
 				// Enqueue the request
-				if (promptAlreadyQueued($chatId, userPrompt)) {
-					// Double-tap or retried submit: the identical prompt is already parked
-					// in this chat's queue. Stacking it would re-broadcast the same user
-					// turn with a fresh id when the queue flushes. 2026-12-14.
-					messageInput?.setText('');
-					prompt = '';
-					files = [];
-					return { status: 'rejected' };
-				}
 				const _files = structuredClone(files);
 				chatRequestQueues.update((q) => ({
 					...q,

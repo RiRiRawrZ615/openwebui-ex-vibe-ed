@@ -266,7 +266,7 @@
 
 	import { PASTED_TEXT_CHARACTER_LIMIT } from '$lib/constants';
 	import { createLowlight } from 'lowlight';
-	import hljs from 'highlight.js';
+	import hljs from 'highlight.js/lib/common';
 
 	import type { SocketIOCollaborationProvider } from './RichTextInput/Collaboration';
 

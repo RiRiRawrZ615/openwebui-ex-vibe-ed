@@ -1,22 +1,14 @@
 <script lang="ts">
-	export let className = 'w-4 h-4';
+	export let className = 'size-4';
 	export let strokeWidth = '1.5';
 </script>
 
 <svg
-	class={className}
 	aria-hidden="true"
 	xmlns="http://www.w3.org/2000/svg"
-	stroke-width={strokeWidth}
-	fill="none"
-	stroke="currentColor"
 	viewBox="0 0 24 24"
+	fill="currentColor"
+	class={className}
 >
-	<path
-		d="M2 19V5C2 3.89543 2.89543 3 4 3H20C21.1046 3 22 3.89543 22 5V19C22 20.1046 21.1046 21 20 21H4C2.89543 21 2 20.1046 2 19Z"
-	/>
-	<path d="M2 7L22 7" stroke-linecap="round" stroke-linejoin="round" />
-	<path d="M5 5.01L5.01 4.99889" stroke-linecap="round" stroke-linejoin="round" />
-	<path d="M8 5.01L8.01 4.99889" stroke-linecap="round" stroke-linejoin="round" />
-	<path d="M11 5.01L11.01 4.99889" stroke-linecap="round" stroke-linejoin="round" />
+	<path fill-rule="evenodd" d="M2.25 6a3 3 0 0 1 3-3h13.5a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H5.25a3 3 0 0 1-3-3V6Zm18 3H3.75v9a1.5 1.5 0 0 0 1.5 1.5h13.5a1.5 1.5 0 0 0 1.5-1.5V9Zm-15-3.75A.75.75 0 0 0 4.5 6v.008c0 .414.336.75.75.75h.008a.75.75 0 0 0 .75-.75V6a.75.75 0 0 0-.75-.75H5.25Zm1.5.75a.75.75 0 0 1 .75-.75h.008a.75.75 0 0 1 .75.75v.008a.75.75 0 0 1-.75.75H7.5a.75.75 0 0 1-.75-.75V6Zm3-.75A.75.75 0 0 0 9 6v.008c0 .414.336.75.75.75h.008a.75.75 0 0 0 .75-.75V6a.75.75 0 0 0-.75-.75H9.75Z" clip-rule="evenodd"/>
 </svg>

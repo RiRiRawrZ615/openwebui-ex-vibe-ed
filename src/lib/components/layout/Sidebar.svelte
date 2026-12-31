@@ -176,6 +176,46 @@
 	$: canDeleteChats = $user?.role === 'admin' || ($user?.permissions?.chat?.delete ?? true);
 	setContext('sidebar-chat-selection', chatSelection);
 
+	// Move several chats into one folder. This was the one bulk action the selection bar did
+	// not have: archive and delete existed, so managing a list of chats still meant opening each
+	// chat's own menu to file it. Files the same way a single chat does (updateChatFolderIdById)
+	// and reports the count that actually landed, leaving the failures selected.
+	const moveSelectedChats = async (folderId: string | null) => {
+		const ids = [...$selectedChatIds];
+		if ($selectionBusy || ids.length === 0) return;
+		selectionBusy.set(true);
+		const moved = new Set<string>();
+		try {
+			for (const id of ids) {
+				try {
+					await updateChatFolderIdById(localStorage.token, id, folderId ?? undefined);
+					moved.add(id);
+				} catch (error) {
+					console.error('Failed to move chat:', error);
+				}
+			}
+			selectedChatIds.update((selected) => new Set([...selected].filter((id) => !moved.has(id))));
+			if (moved.size > 0) {
+				toast.success(
+					$i18n.t('{{count}} chats moved.', { count: moved.size })
+				);
+				await refreshChatList(localStorage.token, { refreshPinned: true });
+			}
+		} catch (error) {
+			toast.error(`${error}`);
+		} finally {
+			if (moved.size < ids.length) {
+				toast.error(
+					$i18n.t('Could not move {{count}} chats. They remain selected so you can try again.', {
+						count: ids.length - moved.size
+					})
+				);
+			}
+			selectionBusy.set(false);
+			if ($selectedChatIds.size === 0) chatSelection.clear();
+		}
+	};
+
 	const applySelectedChatAction = async (action: 'archive' | 'delete', ids: string[]) => {
 		if ($selectionBusy || ids.length === 0 || (action === 'delete' && !canDeleteChats)) return;
 		selectionBusy.set(true);
@@ -1919,6 +1959,33 @@
 								>{$i18n.t('{{count}} selected', { count: $selectedChatIds.size })}</span
 							>
 							<div class="flex items-center gap-0.5">
+								<!-- Bulk move: the one action the selection bar was missing. A native select
+								     is deliberate here: it is keyboard accessible, matches the folder picker
+								     the single-chat menu uses, and does not add another popover to manage. -->
+								{#if $config?.features?.enable_folders && ($user?.role === 'admin' || ($user?.permissions?.features?.folders ?? true))}
+									<Tooltip content={$i18n.t('Move to folder')}>
+										<select
+											aria-label={$i18n.t('Move selected chats to folder')}
+											disabled={$selectionBusy}
+											class="h-6 max-w-[6.5rem] rounded-md bg-transparent px-1 text-[0.6875rem] text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-900 dark:hover:text-gray-100 disabled:opacity-40"
+											value=""
+											on:change={(e) => {
+												const value = e.currentTarget.value;
+												e.currentTarget.value = '';
+												if (value === '__new__') {
+													// create + move is handled by the folder modal; keep simple here
+													return;
+												}
+												moveSelectedChats(value || null);
+											}}
+										>
+											<option value="" disabled>{$i18n.t('Move to…')}</option>
+											{#each $folders as folder (folder.id)}
+												<option value={folder.id}>{folder.name}</option>
+											{/each}
+										</select>
+									</Tooltip>
+								{/if}
 								{#if $visibleControls['chat.archive']}
 									<Tooltip content={$i18n.t('Archive')}>
 										<button

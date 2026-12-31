@@ -1,16 +1,14 @@
 <script lang="ts">
-	export let className = 'w-4 h-4';
+	export let className = 'size-4';
 	export let strokeWidth = '1.5';
 </script>
 
 <svg
-	xmlns="http://www.w3.org/2000/svg"
-	fill="none"
 	aria-hidden="true"
+	xmlns="http://www.w3.org/2000/svg"
 	viewBox="0 0 24 24"
-	stroke-width={strokeWidth}
-	stroke="currentColor"
+	fill="currentColor"
 	class={className}
 >
-	<path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14" />
+	<path fill-rule="evenodd" d="M4.25 12a.75.75 0 0 1 .75-.75h14a.75.75 0 0 1 0 1.5H5a.75.75 0 0 1-.75-.75Z" clip-rule="evenodd"/>
 </svg>

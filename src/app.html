@@ -70,11 +70,21 @@
 				// navy, with no flash of stock dark. Setting them empty (the owvTheme flag
 				// removed) hands the four tokens back to src/tailwind.css untouched.
 				const owvEnabled = localStorage.getItem('owvTheme') !== 'off';
+				// A saved theme's ramp, written by the runtime theme component after it built
+				// one. Reading it here means a preset the user picked paints on the FIRST frame
+				// instead of flashing navy too. Falls back to the navy default when absent, so
+				// the pre-theme behaviour is unchanged.
+				let owvSaved = null;
+				try {
+					owvSaved = JSON.parse(localStorage.getItem('owvRamp') || 'null');
+				} catch {
+					owvSaved = null;
+				}
 				const owvRamp = {
-					'--color-gray-800': '#24405f',
-					'--color-gray-850': '#1c3450',
-					'--color-gray-900': '#14293f',
-					'--color-gray-950': '#0e1d2e'
+					'--color-gray-800': owvSaved?.['800'] || '#24405f',
+					'--color-gray-850': owvSaved?.['850'] || '#1c3450',
+					'--color-gray-900': owvSaved?.['900'] || '#14293f',
+					'--color-gray-950': owvSaved?.['950'] || '#0e1d2e'
 				};
 				const applyOwvRamp = () => {
 					document.documentElement.classList.add('owv-themed');

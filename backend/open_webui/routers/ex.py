@@ -51,7 +51,7 @@ from open_webui.utils.ex_wiring import (
     read_journal,
     retrieve_chat_memory,
 )
-from open_webui.utils.ex_theme import build_theme, css_tokens
+from open_webui.utils.ex_theme import build_theme, css_tokens, THEME_PRESETS
 from open_webui.utils.ex_recovery import load_checkpoint, recovery_status
 from open_webui.utils.ex_modules import observed_from_tree, plugin_dir, resolve_enabled, status as modules_status
 from open_webui.utils.ex_cluster import status as cluster_status
@@ -351,7 +351,16 @@ async def ex_theme(
         roots=roots,
         adjust_by=settings.get("themeAdjust", 0),
     )
-    return {"theme": theme, "css": css_tokens(theme)}
+    return {
+        "theme": theme,
+        "css": css_tokens(theme),
+        # Named presets the picker offers. Data, not logic: each one is seed+surface+gradient
+        # that build_theme measures like any other, so a preset cannot arrive unmeasured.
+        "presets": [
+            {"name": name, "accent": accent, "surface": surface, "gradient": list(stops), "intent": intent}
+            for (name, accent, surface, stops, intent) in THEME_PRESETS
+        ],
+    }
 
 
 @router.get("/recovery")

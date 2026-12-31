@@ -22,6 +22,7 @@
 	dayjs.extend(relativeTime);
 
 	import { onMount, tick, getContext, createEventDispatcher } from 'svelte';
+	import { fade } from 'svelte/transition';
 
 	import { createPicker, getAuthToken } from '$lib/utils/google-drive-picker';
 	import { pickAndDownloadFile } from '$lib/utils/onedrive-file-picker';
@@ -52,6 +53,8 @@
 		sideChatRequest,
 		visibleControls
 	} from '$lib/stores';
+	import { resolveExSettings } from '$lib/utils/exSettings';
+	import { getExStatus } from '$lib/apis/ex';
 
 	import {
 		convertHeicToJpeg,
@@ -117,6 +120,8 @@
 	import Terminal from '../icons/Terminal.svelte';
 	import IntegrationsMenu from './MessageInput/IntegrationsMenu.svelte';
 	import TerminalMenu from './MessageInput/TerminalMenu.svelte';
+	import ContextWheel from './ContextWheel.svelte';
+	import TokRate from './TokRate.svelte';
 	import Component from '../icons/Component.svelte';
 	import PlusAlt from '../icons/PlusAlt.svelte';
 	import Dropdown from '../common/Dropdown.svelte';
@@ -283,6 +288,7 @@
 
 	let showValvesModal = false;
 	let showStatusPanel = false;
+	let statusPanelElement: HTMLElement;
 	let copiedStatusChatId = false;
 	let selectedValvesType = 'tool'; // 'tool' or 'function'
 	let selectedValvesItemId = null;
@@ -512,7 +518,7 @@
 	};
 
 	const formatTokenCount = (value: number) => {
-		if (value >= 1_000_000) return `${trimNumber(value / 1_000_000)}m`;
+		if (value >= 1_000_000) return `${trimNumber(value / 1_000_000)}M`;
 		if (value >= 1_000) return `${trimNumber(value / 1_000)}k`;
 		return String(value ?? 0);
 	};
@@ -579,18 +585,85 @@
 		}, 1600);
 	};
 
+	// The wheel needs a denominator. `threshold` comes from the compaction feature, which is
+	// off in this fork, so the ring had nothing to fill against and never drew. Fall back to
+	// the selected model's real context window, which is what the ring is actually a share of.
+	// The real total window comes from the launcher handshake, the same field the OWV
+	// settings page shows (launcher.locked.ctx_size = 1048576 here). Model metadata was the
+	// wrong source: the model's n_ctx is the engine's configured size and it is 1M on this
+	// box too, but the handshake is the figure the app itself treats as the window, so use
+	// that first and fall back to model metadata only if the handshake never arrives.
+	let launcherWindow: number | null = null;
+	onMount(() => {
+		let cancelled = false;
+		getExStatus(localStorage.token)
+			.then((res) => {
+				if (cancelled || !res || 'error' in res) return;
+				const ctx = Number((res as any)?.launcher?.locked?.ctx_size ?? 0);
+				if (Number.isFinite(ctx) && ctx > 0) launcherWindow = ctx;
+			})
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+		};
+	});
+
+	$: modelWindow = (() => {
+		if (launcherWindow) return launcherWindow;
+		const ids = [atSelectedModel?.id, ...selectedModels].filter(Boolean);
+		for (const id of ids) {
+			const m = $models.find((x) => x.id === id);
+			// /api/models sends meta.n_ctx at the TOP level of the model entry, not only
+			// under info.meta, so both shapes have to be checked or the ring never sees a window.
+			const n = Number(
+				m?.meta?.n_ctx ?? m?.info?.meta?.n_ctx ?? m?.info?.params?.n_ctx ?? 0
+			);
+			if (Number.isFinite(n) && n > 0) return n;
+		}
+		return null;
+	})();
+
+	// Composer readout switches: the status strip's chips are each toggleable.
+	$: exContextSettings = resolveExSettings($settings);
 	$: statusContextUsage = contextUsage ?? getLocalContextUsage(history, $settings?.system ?? '');
-	$: contextHasThreshold = Number(statusContextUsage?.threshold) > 0;
+	$: contextThresholdValue = Number(statusContextUsage?.threshold) > 0
+		? Number(statusContextUsage.threshold)
+		: (modelWindow ?? 0);
+	$: contextHasThreshold = contextThresholdValue > 0;
 	$: contextPercent = contextHasThreshold
-		? Math.max(0, Math.round(statusContextUsage?.percent ?? 0))
+		? (Number(statusContextUsage?.threshold) > 0
+				? Math.max(0, Math.round(statusContextUsage?.percent ?? 0))
+				: Math.max(
+						0,
+						Math.min(
+							100,
+							Math.round(
+								((statusContextUsage?.estimated_tokens || statusContextUsage?.tokens || 0) /
+									contextThresholdValue) *
+									100
+							)
+						)
+					))
 		: null;
 	$: contextTokens = formatTokenCount(
 		statusContextUsage?.estimated_tokens || statusContextUsage?.tokens || 0
 	);
+	$: contextRawTokens =
+		statusContextUsage?.estimated_tokens || statusContextUsage?.tokens || 0;
 	$: contextValue = statusContextUsage
 		? contextHasThreshold
-			? `${contextPercent}% ${contextTokens}/${formatTokenCount(statusContextUsage.threshold)}`
+			? `${contextPercent}% ${contextTokens}/${formatTokenCount(contextThresholdValue)}`
 			: `${contextTokens} ${$i18n.t('tokens')}`
+		: $i18n.t('unknown');
+	// The tooltip/title on the ring is the compact form (68k). The panel you get by CLICKING
+	// the ring is the place with room, so it shows the exact figure and the window it is
+	// measured against instead of repeating the abbreviation.
+	$: contextFullValue = statusContextUsage
+		? contextHasThreshold
+			? `${contextPercent}%  ${Number(contextRawTokens).toLocaleString('en-US')} / ${Number(
+					contextThresholdValue
+				).toLocaleString('en-US')}`
+			: `${Number(contextRawTokens).toLocaleString('en-US')} ${$i18n.t('tokens')}`
 		: $i18n.t('unknown');
 	$: contextBarPercent = contextHasThreshold ? Math.min(contextPercent, 100) : 0;
 
@@ -978,6 +1051,43 @@
 			behavior: 'smooth'
 		});
 	};
+
+	// Scroll-to-bottom pill. It used to render whenever autoScroll was false, which meant
+	// that once the user scrolled up it sat over the conversation forever, long after they
+	// stopped scrolling, and it stayed there while they were trying to read the messages
+	// above. It now appears while the user is actually moving away from the bottom, then
+	// fades itself out after a few quiet seconds. Any further scroll re-arms it, and
+	// scrolling back to the bottom hides it immediately because autoScroll turns true.
+	const SCROLL_BUTTON_IDLE_MS = 3000;
+	let scrollButtonVisible = false;
+	let scrollButtonTimer: ReturnType<typeof setTimeout> | null = null;
+
+	const armScrollButtonFade = () => {
+		scrollButtonVisible = true;
+		if (scrollButtonTimer) clearTimeout(scrollButtonTimer);
+		scrollButtonTimer = setTimeout(() => {
+			scrollButtonTimer = null;
+			scrollButtonVisible = false;
+		}, SCROLL_BUTTON_IDLE_MS);
+	};
+
+	const clearScrollButtonFade = () => {
+		if (scrollButtonTimer) {
+			clearTimeout(scrollButtonTimer);
+			scrollButtonTimer = null;
+		}
+		scrollButtonVisible = false;
+	};
+
+	// Arm only on the transition away from the bottom, not on every load. A chat opened
+	// scrolled up should not flash the pill before the user has moved anything.
+	let prevAutoScroll: boolean | null = null;
+	$: {
+		const nowFalse = autoScroll === false && !!history?.currentId;
+		if (nowFalse && prevAutoScroll !== false) armScrollButtonFade();
+		if (!nowFalse) clearScrollButtonFade();
+		prevAutoScroll = autoScroll;
+	}
 
 	const screenCaptureHandler = async () => {
 		try {
@@ -1783,6 +1893,31 @@
 		window.addEventListener('keydown', onKeyDown);
 		window.addEventListener('keyup', onKeyUp);
 
+		// Capture phase so this also sees scroll events on the message container, which is
+		// not a descendant of this component. Re-arms the pill only while the user is
+		// actually scrolling away from the bottom.
+		const onMessagesScroll = (e: Event) => {
+			const target = e.target;
+			if (!(target instanceof HTMLElement)) return;
+			if (target.id !== messagesContainerId) return;
+			if (autoScroll === false) armScrollButtonFade();
+		};
+		window.addEventListener('scroll', onMessagesScroll, true);
+
+		// The status panel used to close only via its own Close button, so it stayed open
+		// while you clicked anywhere else in the chat. A pointerdown anywhere outside the
+		// panel closes it, which is how a popover is expected to behave. Capture phase so a
+		// click on an element that stops propagation still counts as outside.
+		const onWindowPointerDown = (e: PointerEvent) => {
+			if (!showStatusPanel) return;
+			const el = statusPanelElement;
+			if (!el) return;
+			const target = e.target;
+			if (target instanceof Node && el.contains(target)) return;
+			showStatusPanel = false;
+		};
+		window.addEventListener('pointerdown', onWindowPointerDown, true);
+
 		window.addEventListener('focus', onFocus);
 		window.addEventListener('blur', onBlur);
 
@@ -1806,6 +1941,9 @@
 
 			window.removeEventListener('keydown', onKeyDown);
 			window.removeEventListener('keyup', onKeyUp);
+			window.removeEventListener('scroll', onMessagesScroll, true);
+			window.removeEventListener('pointerdown', onWindowPointerDown, true);
+			clearScrollButtonFade();
 
 			window.removeEventListener('focus', onFocus);
 			window.removeEventListener('blur', onBlur);
@@ -1900,15 +2038,17 @@
 							</div>
 						</div>
 					{/if}
-					{#if autoScroll === false && history?.currentId}
+					{#if scrollButtonVisible && autoScroll === false && history?.currentId}
 						<div
 							class=" absolute -top-12 left-0 right-0 flex justify-center z-30 pointer-events-none"
+							transition:fade={{ duration: 220 }}
 						>
 							<button
 								aria-label={$i18n.t('Scroll to bottom')}
 								class=" bg-white border border-gray-100 dark:border-none dark:bg-white/20 p-1.5 rounded-full pointer-events-auto"
 								on:click={() => {
 									autoScroll = true;
+									clearScrollButtonFade();
 									scrollToBottom();
 								}}
 							>
@@ -1925,6 +2065,29 @@
 									/>
 								</svg>
 							</button>
+						</div>
+					{/if}
+
+					<!-- Engine phase readout.
+					     Mounted the same way the navbar mounts its own gradient block: absolutely,
+					     from inside the relative wrapper, so the element is not a layout
+					     participant. The old markup was a normal flow div with justify-end
+					     (`<div class="px-2 pb-1 flex justify-end">`) around the chip, and THAT div
+					     painted a full-width band under the chip. Removing the div alone made the
+					     chip vanish with it, because the div was also the flow anchor. Anchoring the
+					     chip directly to this relative parent removes the band and keeps the chip.
+
+					     ONLY ON A CONVERSATION (RiRi, 2026-12-31). On the new-chat landing page the
+					     composer sits under the placeholder title, and this strip floated up over
+					     that title with the previous turn's figures ("last turn 1,109 tok..."), which
+					     is both wrong (there is no chat to describe) and what crowded the page. Gate
+					     the whole strip on history.currentId: no conversation, no readout. -->
+					{#if history?.currentId && Object.keys(history?.messages ?? {}).length > 0}
+						<div
+							class="pointer-events-none absolute -top-9 inset-x-0 z-20 flex items-center justify-end gap-1.5 px-1"
+						>
+							<TokRate />
+							<EnginePulse />
 						</div>
 					{/if}
 				</div>
@@ -1983,15 +2146,6 @@
 								}
 							}}
 						/>
-					</div>
-					<!-- Engine phase readout. ABOVE the composer box, on its own line.
-					     It has now been in all three places, so: INSIDE the box it read as a control and
-					     clipped to "engine i..." on a phone; BELOW the box it sat between the composer
-					     and the licence footer, which reads as part of the input's trailing area. Above
-					     the box is where a status belongs: it describes the conversation, not the input,
-					     and it is the last thing read before typing. -->
-					<div class="px-2 pb-1 flex justify-end">
-						<EnginePulse />
 					</div>
 					<form
 						class="w-full flex flex-col gap-1.5 {recording ? 'hidden' : ''}"
@@ -2056,7 +2210,10 @@
 						{/if}
 
 						{#if showStatusPanel}
-							<div class="mx-1 rounded-2xl bg-white text-xs dark:bg-gray-900">
+							<div
+								bind:this={statusPanelElement}
+								class="mx-1 rounded-2xl bg-white text-xs dark:bg-gray-900"
+							>
 								<div class="flex items-center justify-between px-3 py-1.5">
 									<div class="flex items-center gap-1.5 text-xs text-gray-700 dark:text-gray-300">
 										<span>{$i18n.t('Status')}</span>
@@ -2075,12 +2232,12 @@
 
 								<div class="space-y-0.5 px-3 pb-2">
 									<div class="rounded-xl py-0.5 text-gray-600 dark:text-gray-400">
-										<div class="flex min-h-4 items-center gap-3">
+										<div class="flex min-h-4 items-start gap-3">
 											<span class="min-w-0 flex-1 truncate">{$i18n.t('Context usage')}</span>
 											<span
-												class="shrink-0 font-mono text-[0.625rem] text-gray-400 dark:text-gray-600"
+												class="shrink-0 text-right font-mono text-[0.625rem] tabular-nums text-gray-400 dark:text-gray-600"
 											>
-												{contextValue}
+												{contextFullValue}
 											</span>
 										</div>
 										{#if contextHasThreshold}
@@ -2639,52 +2796,10 @@
 									{/if}
 
 									<div class="ml-1 flex gap-1.5 shrink-0">
-										{#if (selectedToolIds ?? []).length > 0 && $visibleControls['chat.selected_tools']}
-											<Tooltip
-												content={$i18n.t('{{COUNT}} Available Tools', {
-													COUNT: (selectedToolIds ?? []).length
-												})}
-											>
-												<button
-													class="translate-y-[0.5px] px-1 flex gap-1 items-center text-gray-600 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-200 rounded-lg self-center transition"
-													aria-label={$i18n.t('Available Tools')}
-													type="button"
-													on:click={() => {
-														showTools = !showTools;
-													}}
-												>
-													<Wrench className="size-4" strokeWidth="1.75" />
-
-													<span class="text-sm">
-														{(selectedToolIds ?? []).length}
-													</span>
-												</button>
-											</Tooltip>
-										{/if}
-
-										{#if (selectedSkillIds ?? []).length > 0 && $visibleControls['chat.selected_skills']}
-											<Tooltip
-												content={$i18n.t('{{COUNT}} Available Skills', {
-													COUNT: (selectedSkillIds ?? []).length
-												})}
-											>
-												<button
-													class="translate-y-[0.5px] px-1 flex gap-1 items-center text-gray-600 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-200 rounded-lg self-center transition"
-													aria-label={$i18n.t('Available Skills')}
-													type="button"
-													on:click={() => {
-														showSkills = !showSkills;
-													}}
-												>
-													<Cube className="size-4" strokeWidth="1.75" />
-
-													<span class="text-sm">
-														{(selectedSkillIds ?? []).length}
-													</span>
-												</button>
-											</Tooltip>
-										{/if}
-
+										<!-- The Available Tools / Available Skills counters that used to sit
+										     here were removed (RiRi, 2026-12-31): the same lists already
+										     live in the Integrations menu behind the Component icon, and
+										     drawing the counts twice put two places to click for one thing. -->
 										{#each selectedFilterIds as filterId (filterId)}
 											{@const filter = toggleFilters.find((f) => f.id === filterId)}
 											{#if filter && $visibleControls['chat.selected_filters']}
@@ -2830,6 +2945,39 @@
 													(!!history?.currentId &&
 														history.messages[history.currentId]?.done != true)}
 											/>
+										{/if}
+
+										<!-- Total context window as a filling ring, right of the terminal icon.
+										     It used to be a ctx chip in the stats row under the message, where the
+										     figure was easy to miss and, worse, was one of the chips that
+										     bounced on every stream update. Here it is out of that row entirely.
+										     The percentage is the ring; the numbers are behind a click, which is
+										     the same panel the status entry opens. No numbers are drawn next to
+										     the ring, so nothing here can be mistaken for a leftover chip. -->
+										{#if exContextSettings.showContextRing !== false}
+											{#if contextHasThreshold}
+												<ContextWheel
+													percent={contextPercent ?? 0}
+													tokens={contextTokens}
+													window={formatTokenCount(contextThresholdValue)}
+													title={contextValue}
+													showCompact={exContextSettings.showContextShort !== false}
+													on:click={() => {
+														showStatusPanel = true;
+													}}
+												/>
+											{:else if statusContextUsage?.tokens}
+												<ContextWheel
+													percent={0}
+													tokens={contextTokens}
+													window={''}
+													title={contextValue}
+													showCompact={exContextSettings.showContextShort !== false}
+													on:click={() => {
+														showStatusPanel = true;
+													}}
+												/>
+											{/if}
 										{/if}
 
 										{#each pendingOAuthTools as pendingTool (pendingTool.id)}

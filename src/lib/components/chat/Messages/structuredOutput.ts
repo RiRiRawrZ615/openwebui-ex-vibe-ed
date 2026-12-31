@@ -171,7 +171,31 @@ function getMessageText(item: OutputItem): string {
 
 function getReasoningText(item: OutputItem): string {
 	const summary = Array.isArray(item.summary) && item.summary.length ? item.summary : null;
-	return getTextFromParts(summary ?? item.content ?? []);
+	const fromParts = getTextFromParts(summary ?? item.content ?? []);
+	if (fromParts.trim()) return fromParts;
+
+	// Remote backends (OpenRouter / Anthropic style) deliver thinking only inside
+	// `reasoning_details`, with `content` left empty. The backend stores that shape
+	// verbatim, so the renderer used to see an empty reasoning item and drop it: the
+	// answer arrived, the thinking silently vanished. Read the details text as a
+	// fallback so details-only thinking still renders and still counts for the live
+	// token estimate.
+	const details = (item as Record<string, unknown>).reasoning_details;
+	const blocks = Array.isArray(details) ? details : details ? [details] : [];
+	const text = blocks
+		.map((block) => {
+			if (typeof block === 'string') return block;
+			if (!block || typeof block !== 'object') return '';
+			const b = block as Record<string, unknown>;
+			const raw = b.text ?? b.summary ?? b.content;
+			if (typeof raw === 'string') return raw;
+			if (Array.isArray(raw)) return getTextFromParts(raw as OutputContentPart[]);
+			return '';
+		})
+		.filter((part) => part.trim())
+		.join('\n');
+	if (text) return text;
+	return fromParts;
 }
 
 function getToolResultText(item?: OutputItem): string {

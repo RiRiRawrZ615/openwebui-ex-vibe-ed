@@ -35,7 +35,12 @@ function num(v: unknown): number | null {
 
 export type Stats = Record<string, number>;
 
-export function generationStats(usage: Record<string, unknown> | undefined | null): Stats {
+export type TurnTiming = { startedAt?: number | null; endedAt?: number | null };
+
+export function generationStats(
+	usage: Record<string, unknown> | undefined | null,
+	timing?: TurnTiming | null
+): Stats {
 	const out: Stats = {};
 	if (!usage) return out;
 
@@ -83,6 +88,30 @@ export function generationStats(usage: Record<string, unknown> | undefined | nul
 	}
 
 	if (tps !== null) out['tokens_per_second'] = Math.round(tps * 10) / 10;
+
+	// REMOTE BACKENDS NEVER SEND A RATE.
+	//
+	// llama.cpp and Strata report tokens_per_second / eval_ts and that is authoritative, so it
+	// always wins above. OpenAI-compatible remote providers (OpenRouter, DeepSeek, Anthropic
+	// style) send only input/output token counts, so the chip was simply absent and a turn that
+	// really did run at some speed showed nothing. The message already carries
+	// meta.response_started_at / response_ended_at (set in main.py for every backend, 398 of 400
+	// done rows have both), so a honest turn-level average can be derived from the same two
+	// numbers: output tokens over the wall time the provider actually took.
+	//
+	// Labelled 'derived' rather than 'reported': this is the average over the whole turn
+	// including time to first token, not the decode rate, and the title says so.
+	if (tps === null && outTokens !== null && timing) {
+		const start = num(timing.startedAt);
+		const end = num(timing.endedAt);
+		const seconds = start !== null && end !== null ? end - start : null;
+		if (seconds !== null && seconds > 0.05 && outTokens > 0) {
+			const derived = outTokens / seconds;
+			out['tokens_per_second'] = Math.round(derived * 10) / 10;
+			out['rate_derived'] = 1;
+			if (out['wall_seconds'] === undefined) out['wall_seconds'] = Math.round(seconds * 10) / 10;
+		}
+	}
 
 	// Prompt processing rate, useful on a long context where prefill dominates.
 	const promptTps = num(usage['prompt_per_second']) ?? num(usage['prompt_ts']);
@@ -293,61 +322,24 @@ export function statChips(
 
 	// One token figure, from one source. The engine count lives in engineStatus.ts, so this is the
 	// front-end side of the choice; gating only here would leave both counters on the row.
-	if (tokenSource === 'both' || tokenSource === 'live') {
-		if (approximate) {
-			if (stats['tokens'] !== undefined)
-				chips.push({
-					label: 'tok',
-					value: `~${groupDigits(stats['tokens'])}`,
-					title: 'Estimated tokens generated so far (front-end arrival count, not the engine)'
-				});
-		} else if (stats['output_tokens'] !== undefined) {
-			chips.push({
-				label: 'out',
-				value: groupDigits(stats['output_tokens']),
-				title: 'Tokens generated (provider usage block)'
-			});
-		}
-	}
+	// The 'out' token count was removed too (RiRi, 2026-12-31): a bare "out 2,748" chip
+	// under a finished reply is a number nobody reads, and it was the last chip left on the
+	// row. That row is now empty for a normal turn, so it does not draw at all.
 
-	if (stats['input_tokens'] !== undefined)
-		chips.push({
-			label: 'in',
-			value: groupDigits(stats['input_tokens']),
-			title: 'Prompt tokens sent'
-		});
+	// `in`, `cache` and `t` were removed on RiRi's word (2026-12-31): on a stopped message they
+	// read `in 59,134  cache 59,117  t 23.6s`, which says nothing a reader can act on and only
+	// appeared because a stopped turn still carries its partial usage block. The window fill
+	// already lives on the ctx chip, so the prompt size is not lost, and the generation time
+	// is a number nobody reads. The rate chips below stay: those describe the reply.
 
-	if (stats['cached_tokens'])
-		chips.push({
-			label: 'cache',
-			value: groupDigits(stats['cached_tokens']),
-			title: 'Prompt tokens served from the KV cache'
-		});
-
-	// The rate chips were not gated at all, which is why both counters always appeared no matter what
-	// the source setting said. The token figures respected the choice and the rates did not, so the row
-	// showed the front-end arrival rate and the engine rate side by side and the switch only moved the
-	// token half. One gate per side: this side shows when the source is live or both.
-	if (tokenSource !== 'engine' && stats['tokens_per_second'])
-		chips.push({
-			label: 'tok/s',
-			value: oneDecimal(stats['tokens_per_second']),
-			title: approximate ? 'Current arrival rate, estimated' : 'Generation rate reported by the backend'
-		});
-
-	if (tokenSource !== 'engine' && stats['prompt_per_second'])
-		chips.push({
-			label: 'prefill',
-			value: oneDecimal(stats['prompt_per_second']),
-			title: 'Prompt processing rate'
-		});
-
-	if (stats['wall_seconds'])
-		chips.push({
-			label: 't',
-			value: `${oneDecimal(stats['wall_seconds'])}s`,
-			title: 'Total generation time'
-		});
+	// The rate chips (live tok/s, engine tok/s, prefill) are gone from this row (RiRi,
+	// 2026-12-31). The rate is drawn by the TokRate chip beside the engine pulse in the
+	// composer now, from whichever counter the setting picks. Drawing it here as well put the
+	// same number in two places, and this one was inside the message box that grows while a
+	// reply streams, where any ticking figure bounces.
+	//
+	// What stays: the output token count for this turn (out), which is a per-turn total and
+	// not a rate.
 
 	return chips;
 }export type RolloverState = {

@@ -3,7 +3,7 @@ import resourcesToBackend from 'i18next-resources-to-backend';
 import LanguageDetector from 'i18next-browser-languagedetector';
 import type { i18n as i18nType } from 'i18next';
 import { writable } from 'svelte/store';
-import dayjs, { getDayjsLocale } from '$lib/dayjs';
+import dayjs, { getDayjsLocale, loadDayjsLocale } from '$lib/dayjs';
 import type { I18nOverrides } from '$lib/utils/translationDictionary';
 
 import { assembleSettingsTranslations } from './settings-translations';
@@ -48,8 +48,16 @@ const createI18nStore = (i18n: i18nType) => {
 	});
 	i18n.on('added', () => i18nWritable.set(i18n));
 	i18n.on('languageChanged', (lang) => {
+		// Locale chunks are lazy now (see $lib/dayjs). Select immediately with whatever is
+		// loaded so the first paint is not blocked on a fetch, then re-notify once the real
+		// locale lands so relative timestamps stop reading as English.
 		dayjs.locale(getDayjsLocale(lang));
 		i18nWritable.set(i18n);
+		loadDayjsLocale(lang)
+			.then((code) => {
+				if (code) i18nWritable.set(i18n);
+			})
+			.catch(() => {});
 		if (typeof document !== 'undefined') {
 			document.documentElement.setAttribute('lang', lang);
 		}

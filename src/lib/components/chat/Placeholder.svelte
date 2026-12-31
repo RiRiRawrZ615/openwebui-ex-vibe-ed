@@ -191,7 +191,7 @@
 					</div>
 
 					<h2
-						class=" text-2xl @sm:text-2xl line-clamp-1 flex items-center"
+						class=" text-2xl @sm:text-2xl flex items-center justify-center"
 						in:fade={{ duration: 100 }}
 					>
 						{#if selectedModelName}
@@ -199,9 +199,12 @@
 								as="span"
 								content={selectedModelName}
 								placement="top"
-								className=" flex items-center "
+								className=" flex items-center max-w-full"
 							>
-								<span class="line-clamp-1">
+								<!-- Wraps instead of clamping: line-clamp-1 ellipsized the model name on a
+								     phone, and the model name is the one thing on this page you might need
+								     to read in full. break-words so a long id cannot overflow the column. -->
+								<span class="break-words text-center">
 									{selectedModelName}
 								</span>
 							</Tooltip>

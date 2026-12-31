@@ -63,7 +63,20 @@ THEME_PRESETS = (
      "teal-leaning navy"),
     ("indigo", "#3a3a7a", "#1a1a3d", ("#0e0e24", "#1d1d47", "#3f3f8a"),
      "violet-leaning navy"),
+    ("rose", "#7a3a52", "#301a24", ("#1c0f16", "#2a1620", "#3d2230"),
+     "warm rose, low chroma"),
+    ("forest", "#2f5d3a", "#152a1c", ("#0b1a11", "#12281a", "#1c3a24"),
+     "deep forest green"),
+    ("ember", "#7a4526", "#2c1a10", ("#1a0f09", "#2a1a10", "#3a2415"),
+     "warm ember, low light"),
+    ("obsidian", "#3a3a40", "#111114", ("#08080a", "#0f0f12", "#17171b"),
+     "neutral near-black, no hue"),
+    ("paper", "#8a7a5a", "#efeee9", ("#f7f6f2", "#f0eee9", "#e6e3db"),
+     "warm light paper"),
+    ("dusk", "#5a4a7a", "#1d1730", ("#100d1c", "#191527", "#241e38"),
+     "violet dusk"),
 )
+
 
 # Default theme as RiRi asked for it: navy, not cobalt. She called cobalt too bright, so
 # the seed is the darker navy and the gradient runs to a lighter blue.

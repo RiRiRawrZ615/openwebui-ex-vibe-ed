@@ -183,7 +183,17 @@ Data logic unchanged: poll /ex/engine every 2s, derive one view state, render it
 	};
 </script>
 {#if enabled && view}
-  <span class='ex-pulse' class:is-active={view.active} aria-label='engine phase' aria-live='polite' title={view.title}>
+  <!-- The chip now floats over the conversation (see the mount in MessageInput), so it needs
+       its own backing rather than the page behind it. It paints a short fade behind itself:
+       the gradient runs from the reading direction's edge to transparent, mirroring the
+       navbar's top fade but inverted, because this one is at the bottom of the viewport. -->
+  <span
+    class='ex-pulse'
+    class:is-active={view.active}
+    aria-label='engine phase'
+    aria-live='polite'
+    title={view.title}
+  >
     <i class='dot {toneClasses[view.tone] ?? toneClasses.idle}'></i>
     <span class='label'>{view.label}</span>
     {#if view.value}
@@ -201,6 +211,10 @@ Data logic unchanged: poll /ex/engine every 2s, derive one view state, render it
     display: inline-flex;
     width: fit-content;
     max-width: 20rem;
+    /* Floating over the transcript now, so give it a real chip shape rather than a band:
+       the width is fit-content, and the backdrop is drawn by the chip's own background. */
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    backdrop-filter: blur(6px);
     min-height: 1.5rem;
     align-items: center;
     flex-wrap: nowrap;

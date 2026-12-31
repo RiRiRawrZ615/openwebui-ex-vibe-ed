@@ -1,119 +1,87 @@
 import dayjs from 'dayjs';
 
-// Import all locales
-import 'dayjs/locale/af';
-import 'dayjs/locale/am';
-import 'dayjs/locale/ar';
-import 'dayjs/locale/az';
-import 'dayjs/locale/be';
-import 'dayjs/locale/bg';
-import 'dayjs/locale/bi';
-import 'dayjs/locale/bm';
-import 'dayjs/locale/bn';
-import 'dayjs/locale/bo';
-import 'dayjs/locale/br';
-import 'dayjs/locale/bs';
-import 'dayjs/locale/ca';
-import 'dayjs/locale/cs';
-import 'dayjs/locale/cv';
-import 'dayjs/locale/cy';
-import 'dayjs/locale/da';
-import 'dayjs/locale/de';
-import 'dayjs/locale/dv';
-import 'dayjs/locale/el';
-import 'dayjs/locale/en';
-import 'dayjs/locale/eo';
-import 'dayjs/locale/es';
-import 'dayjs/locale/eu';
-import 'dayjs/locale/fa';
-import 'dayjs/locale/fi';
-import 'dayjs/locale/fo';
-import 'dayjs/locale/fr';
-import 'dayjs/locale/fy';
-import 'dayjs/locale/ga';
-import 'dayjs/locale/gd';
-import 'dayjs/locale/gl';
-import 'dayjs/locale/gu';
-import 'dayjs/locale/he';
-import 'dayjs/locale/hi';
-import 'dayjs/locale/hr';
-import 'dayjs/locale/ht';
-import 'dayjs/locale/hu';
-import 'dayjs/locale/id';
-import 'dayjs/locale/is';
-import 'dayjs/locale/it';
-import 'dayjs/locale/ja';
-import 'dayjs/locale/jv';
-import 'dayjs/locale/ka';
-import 'dayjs/locale/kk';
-import 'dayjs/locale/km';
-import 'dayjs/locale/kn';
-import 'dayjs/locale/ko';
-import 'dayjs/locale/ku';
-import 'dayjs/locale/ky';
-import 'dayjs/locale/lb';
-import 'dayjs/locale/lo';
-import 'dayjs/locale/lt';
-import 'dayjs/locale/lv';
-import 'dayjs/locale/me';
-import 'dayjs/locale/mi';
-import 'dayjs/locale/mk';
-import 'dayjs/locale/ml';
-import 'dayjs/locale/mn';
-import 'dayjs/locale/mr';
-import 'dayjs/locale/ms';
-import 'dayjs/locale/mt';
-import 'dayjs/locale/my';
-import 'dayjs/locale/nb';
-import 'dayjs/locale/ne';
-import 'dayjs/locale/nl';
-import 'dayjs/locale/nn';
-import 'dayjs/locale/pl';
-import 'dayjs/locale/pt';
-import 'dayjs/locale/ro';
-import 'dayjs/locale/ru';
-import 'dayjs/locale/rw';
-import 'dayjs/locale/sd';
-import 'dayjs/locale/se';
-import 'dayjs/locale/si';
-import 'dayjs/locale/sk';
-import 'dayjs/locale/sl';
-import 'dayjs/locale/sq';
-import 'dayjs/locale/sr';
-import 'dayjs/locale/ss';
-import 'dayjs/locale/sv';
-import 'dayjs/locale/sw';
-import 'dayjs/locale/ta';
-import 'dayjs/locale/te';
-import 'dayjs/locale/tet';
-import 'dayjs/locale/tg';
-import 'dayjs/locale/th';
-import 'dayjs/locale/tk';
-import 'dayjs/locale/tlh';
-import 'dayjs/locale/tr';
-import 'dayjs/locale/tzl';
-import 'dayjs/locale/tzm';
-import 'dayjs/locale/uk';
-import 'dayjs/locale/ur';
-import 'dayjs/locale/uz';
-import 'dayjs/locale/vi';
-import 'dayjs/locale/yo';
-import 'dayjs/locale/zh';
-import 'dayjs/locale/zh-tw';
-import 'dayjs/locale/et';
-import 'dayjs/locale/en-gb';
-import 'dayjs/locale/bn-bd';
-import 'dayjs/locale/fr-ca';
-import 'dayjs/locale/ms-my';
-import 'dayjs/locale/pt-br';
-import 'dayjs/locale/pa-in';
-import 'dayjs/locale/ug-cn';
-import 'dayjs/locale/zh-cn';
+// Locales were 108 static imports, which put a 131KB chunk full of translations into the
+// first paint for everyone regardless of language (measured Dec 31 2026: dayjs was 108 of
+// 117 modules in that chunk). They are loaded on demand now, one tiny chunk the first
+// time a language is actually selected. English is built into dayjs, so nothing needs to
+// be fetched for the default case.
 
-/** @param {string | undefined} language */
+// Each locale file registers itself with dayjs on import, so the only job here is picking
+// the right one to fetch and then telling dayjs to use it.
+const localeLoaders = import.meta.glob('/node_modules/dayjs/locale/*.js');
+
+/** Every locale file that exists, as a Set of the bare codes the files are named after. */
+const AVAILABLE = new Set(
+	Object.keys(localeLoaders).map((path) => path.split('/').pop()?.replace(/\.js$/, '') ?? '')
+);
+
+const loaded = new Set(['en']);
+
+/** @param {string | undefined | null} language */
+const candidatesFor = (language) => {
+	const code = (language ?? 'en').toLowerCase();
+	const parts = code.split('-');
+	const list = [code];
+	if (parts.length > 1) list.push(parts.join('-'));
+	list.push(parts[0]);
+	// dayjs bundles en; the other English variants are optional
+	list.push('en');
+	return list;
+};
+
+/**
+ * Resolve the dayjs locale code for a language tag, or 'en' when none is known.
+ * Synchronous and safe before any locale chunk has been fetched: an unloaded locale reads
+ * as 'en' until loadDayjsLocale() finishes, and callers get re-rendered then.
+ */
+/** @param {string | undefined | null} language */
 export const getDayjsLocale = (language) => {
 	const code = (language ?? 'en').toLowerCase();
-	return [code, code.split('-')[0], 'en'].find((candidate) => dayjs.Ls[candidate]);
+	const lower = code.toLowerCase();
+	return (
+		[code, lower, lower.split('-')[0], 'en'].find(
+			(candidate) => candidate === 'en' || dayjs.Ls[candidate] || loaded.has(candidate)
+		) ?? 'en'
+	);
+};
+
+/** Resolve to a locale file that actually exists for this language tag, or null. */
+/** @param {string | undefined | null} language */
+const fileFor = (language) => {
+	for (const candidate of candidatesFor(language)) {
+		if (candidate === 'en') continue;
+		if (AVAILABLE.has(candidate) && localeLoaders[`/node_modules/dayjs/locale/${candidate}.js`]) {
+			return candidate;
+		}
+	}
+	return null;
+};
+
+/**
+ * Fetch and register the dayjs locale for a language tag, then select it.
+ * Resolves to the chosen code, or null when there is no locale file for the tag.
+ * Idempotent: a locale that is already loaded resolves immediately.
+ */
+/** @param {string | undefined | null} language */
+export const loadDayjsLocale = async (language) => {
+	const file = fileFor(language);
+	if (!file) {
+		dayjs.locale('en');
+		return null;
+	}
+	if (!loaded.has(file)) {
+		try {
+			await localeLoaders[`/node_modules/dayjs/locale/${file}.js`]();
+			loaded.add(file);
+		} catch {
+			return null;
+		}
+	}
+	if (dayjs.Ls[file]) {
+		dayjs.locale(file);
+		return file;
+	}
+	return null;
 };
 
 export default dayjs;

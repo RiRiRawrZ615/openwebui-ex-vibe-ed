@@ -96,6 +96,38 @@ def _output_has_a_speaking_item(output: Any) -> bool:
     return False
 
 
+def _output_has_a_call(output: Any) -> bool:
+    """True when the output carries a function call or a tool result, the
+    non-text items that make an empty content column legitimate."""
+    if not isinstance(output, (list, tuple)):
+        return False
+    for item in output:
+        if isinstance(item, dict) and item.get('type') in ('function_call', 'function_call_output'):
+            return True
+    return False
+
+
+def _output_text(output: Any) -> str:
+    """Join the text of every message item in an output list, or '' when there is none.
+
+    Mirrors utils.misc.get_output_text for the save path. Kept local so the model layer
+    does not import the middleware (which imports this model), and deliberately strict:
+    only type=='message' items count, so reasoning and tool results never become content.
+    """
+    if not isinstance(output, (list, tuple)):
+        return ''
+    parts: list[str] = []
+    for item in output:
+        if not isinstance(item, dict) or item.get('type') != 'message':
+            continue
+        for part in item.get('content') or []:
+            if isinstance(part, dict):
+                text = part.get('text')
+                if isinstance(text, str) and text.strip():
+                    parts.append(text)
+    return '\n'.join(parts)
+
+
 def _shell_guard_content(role: str, done: Any, content: Any, output: Any) -> Any:
     """Return EMPTY_ASSISTANT_CONTENT when the message would persist as an empty
     done assistant shell; content unchanged otherwise. In-progress saves
@@ -134,7 +166,24 @@ def _shell_guard_content(role: str, done: Any, content: Any, output: Any) -> Any
     # Content is empty. The turn is still real if it carries a message item or a
     # tool call; reasoning alone is not enough.
     if _output_has_a_speaking_item(output):
-        return content
+        # OWV-EMPTY-CONTENT-COLUMN-2026-12-31: a speaking item is NOT proof that the
+        # content column is populated. 707 assistant rows in the live DB sit at
+        # content='""' (2 chars) with the whole answer living in output[].content[].text.
+        # The old guard returned content unchanged on the mere existence of a message or
+        # function_call item, so those rows kept the empty column. Any consumer reading
+        # content (search, titles, the replay path in some callers) then saw an empty
+        # assistant turn, which is the shape that makes the model narrate a re-sent turn
+        # and stay in its tool loop. Prefer the output text: it is the same answer, in the
+        # place every content reader looks.
+        text = _output_text(output)
+        if text:
+            return text
+        # No text in the output either. A tool call is the turn's action and a message
+        # with no text is a blank shell; only the former is legitimate with an empty
+        # content column, so a call stays as-is and a blank message gets the marker.
+        if _output_has_a_call(output):
+            return content
+        return EMPTY_ASSISTANT_CONTENT
     return EMPTY_ASSISTANT_CONTENT
 
 

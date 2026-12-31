@@ -43,8 +43,8 @@ export function createStreamSmoother(
 	opts: SmootherOptions = {}
 ): StreamSmoother {
 	const minPerFrame = opts.minCharsPerFrame ?? 12;
-	const catchUpSeconds = opts.catchUpSeconds ?? 1.0;
-	const doneDrainSeconds = opts.doneDrainSeconds ?? 0.3;
+	const catchUpSeconds = opts.catchUpSeconds ?? 0.35;
+	const doneDrainSeconds = opts.doneDrainSeconds ?? 0.12;
 
 	let pending = '';
 	let rate = 200; // chars per second, smoothed estimate, sane default before data
@@ -61,7 +61,11 @@ export function createStreamSmoother(
 		windowChars += len;
 		const span = now - windowStart;
 		if (span >= 500) {
-			const measured = (windowChars / span) * 1000;
+			// A long silence (thinking, a tool round) leaves the window open over seconds of
+			// nothing, so the measured rate collapses to ~0 and the hold target with it; the
+			// next burst then arrives far faster than the collapsed estimate predicts. Cap
+			// the span the average is computed over so one quiet gap cannot poison the rate.
+			const measured = (windowChars / Math.min(span, 1500)) * 1000;
 			rate = rate * 0.5 + measured * 0.5;
 			windowStart = now;
 			windowChars = 0;
@@ -109,7 +113,7 @@ export function createStreamSmoother(
 			// Buffer up to half a second of measured arrivals; drain only the excess
 		// above that hold target, so small bursts spread out and big backlogs still
 		// drain within catchUpSeconds instead of falling behind the engine.
-		const holdTarget = rate * 0.5;
+		const holdTarget = rate * 0.15;
 		const excess = Math.max(0, pending.length - holdTarget);
 		const extra = (excess / catchUpSeconds) * dt;
 			release(Math.min(pending.length, steady + extra));

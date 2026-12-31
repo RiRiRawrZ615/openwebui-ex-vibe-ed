@@ -47,6 +47,25 @@ Three facts worth stating plainly, because each one was a real failure:
 		}
 	};
 
+	/**
+	 * Persist the built ramp so src/app.html can paint the user's theme on the first frame
+	 * instead of flashing navy. Only the four surface tokens are stored; the boot script
+	 * reads exactly those and nothing else.
+	 */
+	const saveRamp = (theme) => {
+		try {
+			const ramp = theme?.appRamp ?? {};
+			if (ramp[800] || ramp[850] || ramp[900] || ramp[950]) {
+				localStorage.setItem(
+					'owvRamp',
+					JSON.stringify({ 800: ramp[800], 850: ramp[850], 900: ramp[900], 950: ramp[950] })
+				);
+			}
+		} catch {
+			/* private mode: the boot script falls back to navy */
+		}
+	};
+
 	const flagOff = () => {
 		try {
 			localStorage.setItem('owvTheme', 'off');
@@ -67,6 +86,7 @@ Three facts worth stating plainly, because each one was a real failure:
 			// not silently half-rendered.
 			applied = '';
 			document.documentElement.classList.remove('owv-themed');
+			document.documentElement.classList.remove('owv-no-borders');
 			releaseOwvRamp();
 			flagOff();
 			return;
@@ -81,6 +101,7 @@ Three facts worth stating plainly, because each one was a real failure:
 		// The ramp is the part that actually changes what is on screen. Written after the
 		// token sheet so a stale inline value from the boot script cannot survive.
 		applyOwvRamp();
+		saveRamp(theme);
 
 		// Gradient double-write. The stylesheet already declares it on .owv-themed, but a
 		// user-supplied gradient from the settings tab needs a per-user value, and the token
@@ -113,6 +134,8 @@ Three facts worth stating plainly, because each one was a real failure:
 		else document.documentElement.style.removeProperty('--owv-wallpaper');
 
 		document.documentElement.classList.add('owv-themed');
+		// Borderless mode: a class on <html> that flattens the hairlines (see ex_theme.css).
+		document.documentElement.classList.toggle('owv-no-borders', ex.noBorders !== false);
 		flagOn();
 		applied = cssTokens(theme);
 	};
@@ -143,6 +166,7 @@ Three facts worth stating plainly, because each one was a real failure:
 
 	onDestroy(() => {
 		document.documentElement.classList.remove('owv-themed');
+		document.documentElement.classList.remove('owv-no-borders');
 		document.documentElement.style.removeProperty('--owv-gradient');
 		releaseOwvRamp();
 	});

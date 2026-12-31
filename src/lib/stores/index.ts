@@ -192,6 +192,11 @@ export const showFileNavDir: Writable<string | null> = writable(null);
 export const selectedTerminalId: Writable<string | null> = writable(null);
 
 export const artifactCode = writable(null);
+
+// Live arrival rate (tok/s) of the currently streaming message, published so the composer's
+// TokRate chip can show it while streaming. The per-message ArrivalRate sampler owns the
+// measurement; this is only a read-only broadcast of the latest figure. 0 = nothing live.
+export const liveTokRate = writable(0);
 export const artifactContents = writable(null);
 
 export const embed = writable(null);

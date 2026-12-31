@@ -38,51 +38,68 @@ leading tilde. Once the provider sends its usage block they are replaced with re
 	// The window figure is only meaningful during a turn, when the caller is tracking the
 	// message-list estimate. Showing it on a finished message would imply the window is still
 	// moving.
+	// The window chip that used to fall back to the message-list estimate is gone: the context
+	// ring beside the terminal icon owns that figure now.
 	$: chips = [...statChips(stats, approximate, tokenSource), ...engineChips];
+
+	// --- Why this row no longer bounces ------------------------------------------------
+	//
+	// The chips used to be laid out as inline-flex with auto width, so every value change
+	// resized a chip: '~9' -> '~42' -> '~1,204' each grew the box by a character, and a value
+	// that crossed a digit boundary (999 -> 1,000 is FOUR characters wider, comma included)
+	// snapped the whole row outward. Under streaming that happened several times a second,
+	// which is the flicker RiRi saw as seizure-bait.
+	//
+	// Two rules fix it. Every chip is a fixed-width column sized for its widest realistic
+	// value, and the row is a flex-wrap container inside a block with a reserved height, so
+	// its own box never changes size. tabular-nums keeps digits from moving within a value.
+	// The value is allowed to truncate (a number far beyond its column is not a figure
+	// anyone is going to read anyway) instead of pushing the layout.
+	//
+	// The window fill is handled separately below: it is a single chip and it is the only one
+	// whose value has an unbounded number of digits (the window), so it gets the same
+	// tabular-nums treatment plus a min-width that fits '123,456 / 1,048,576'.
+	const CHIP_WIDTHS: Record<string, string> = {
+		tok: '5.5rem',
+		out: '5.5rem',
+		in: '5.5rem',
+		cache: '5.5rem',
+		'tok/s': '6.5rem',
+		prefill: '6.5rem',
+		t: '5rem',
+		ctx: '9.5rem',
+		engine: '7.5rem',
+		eta: '5.5rem',
+		log: '5rem'
+	};
+	$: chipWidth = (label: string) => CHIP_WIDTHS[label] ?? '6rem';
 </script>
 
 {#if chips.length}
+	<!-- Fixed-height row with fixed-width chips. Both are deliberate: the box must not
+	     change size while values tick up, which is what made this row flicker under a
+	     stream. See the CHIP_WIDTHS block in the script for why. -->
 	<div
-		class="ex-stats mt-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[0.6875rem] leading-none"
+		class="ex-stats mt-1.5 flex h-[1.375rem] flex-nowrap items-center gap-1.5 overflow-hidden font-mono text-[0.6875rem] leading-none"
 		aria-label={approximate ? 'generation stats, estimated' : 'generation stats'}
 	>
 		{#each chips as chip (chip.label)}
 			<span
-				class="inline-flex items-center gap-1 rounded-md bg-white px-1.5 py-1 text-gray-500 dark:bg-gray-900 dark:text-gray-400"
+				class="inline-flex h-full items-center gap-1 overflow-hidden whitespace-nowrap rounded-md bg-white px-1.5 text-gray-500 dark:bg-gray-900 dark:text-gray-400"
+				style="width: {chipWidth(chip.label)}"
 				title={chip.title}
 			>
-				<span class="text-gray-400 dark:text-gray-500">{chip.label}</span>
-				<span class="tabular-nums text-gray-600 dark:text-gray-300">{chip.value}</span>
+				<span class="shrink-0 text-gray-400 dark:text-gray-500">{chip.label}</span>
+				<span class="min-w-0 truncate tabular-nums text-gray-600 dark:text-gray-300">{chip.value}</span>
 			</span>
 		{/each}
 
-		{#if approximate && (windowInfo?.fill ?? windowTokens)}
-			{@const info = windowInfo ?? { fill: windowTokens ?? null, source: 'estimate', window: null }}
-			<span
-				class="inline-flex items-center gap-1 rounded-md bg-white px-1.5 py-1 text-gray-500 dark:bg-gray-900 dark:text-gray-400"
-				title={info.source === 'estimate'
-					? 'Estimated size of the message list sent to the model. Excludes the system prompt and tool schemas.'
-					: `Window fill, source ${info.source}. Against the engine's configured window when known`}
-			>
-				<span class="text-gray-400 dark:text-gray-500">window</span>
-				<span class="tabular-nums text-gray-600 dark:text-gray-300">
-					{groupDigits(info.fill ?? 0)}{#if info.window} / {groupDigits(info.window)}{/if}
-				</span>
-			</span>
-		{/if}
-
+		<!-- The "no usage" note was removed (RiRi, 2026-12-31): it read as a duplicate
+		     context/window readout on every stopped message. A row with no figures simply
+		     does not draw, which is what StatsRow already does when chips is empty. -->
 		{#if approximate}
-			<span class="text-gray-400 dark:text-gray-600" title="Provider has not sent its usage block yet"
-				>est</span
-			>
-		{:else if usageMissing}
-			<!-- Says why the token figures are missing, in the row, where the reader is looking for
-			     them. Silence was the actual problem: an absent row is indistinguishable from a
-			     broken one. -->
-			<span
-				class="text-gray-400 dark:text-gray-600"
-				title="This message has no stored usage block, so there are no per-turn token figures to show. The engine chips above come from the live engine log and are unaffected."
-				>no usage</span
+			<span class="flex h-full w-9 shrink-0 items-center text-gray-400 dark:text-gray-600"
+				><span title="Provider has not sent its usage block yet">est</span></span
 			>
 		{/if}
 	</div>

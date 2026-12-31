@@ -12,6 +12,9 @@
 	export let className = 'bg-white dark:bg-gray-900 rounded-4xl';
 	export let onRequestClose: (() => void) | null = null;
 	export let ariaLabel: string | undefined = undefined;
+	// Settings popup and any other modal that should sit flush on the backdrop. Removed only
+	// where asked, so the shared dialog keeps its default border everywhere else.
+	export let borderless = false;
 	const requestClose = () => (onRequestClose ? onRequestClose() : (show = false));
 
 	let modalElement: HTMLDivElement | null = null;
@@ -179,7 +182,7 @@
 		<div
 			class="m-auto max-w-full {sizeToWidth(size)} {size !== 'full'
 				? 'mx-2'
-				: ''} shadow-3xl min-h-fit scrollbar-hidden {className} border border-white dark:border-gray-850"
+				: ''} shadow-3xl min-h-fit scrollbar-hidden {className} {borderless ? '' : 'border border-white dark:border-gray-850'}"
 			in:flyAndScale
 			on:mousedown={(e) => {
 				e.stopPropagation();

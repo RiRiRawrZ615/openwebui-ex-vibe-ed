@@ -2,8 +2,7 @@
 
 Two counters exist and they are not the same measurement: one is the engine's own count read from
 its log, the other is the front-end count of tokens that have arrived. Showing both on a row is two
-numbers for the same idea, so this picks one. 'both' is available for the case where someone wants
-the two side by side and can tell them apart.
+numbers for the same idea, so this picks one and shows only that one.
 
 Saved through the fork settings route rather than the settings modal, because this is quick access
 from the composer. The store is patched immediately so the row updates without a reload, and the
@@ -16,8 +15,7 @@ route echoes the merged settings back.
 
 	const OPTIONS: { value: TokenSource; hint: string }[] = [
 		{ value: 'engine', hint: "The engine's own count from its log" },
-		{ value: 'live', hint: 'The front-end count of tokens that have arrived' },
-		{ value: 'both', hint: 'Both, labelled by source' }
+		{ value: 'live', hint: 'The front-end count of tokens that have arrived' }
 	];
 
 	let current = $derived(resolveExSettings($settings).statsTokenSource);
