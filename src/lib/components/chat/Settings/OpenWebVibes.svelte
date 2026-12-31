@@ -309,6 +309,32 @@
 			</UserSettingRow>
 		</UserSettingSection>
 
+		<UserSettingSection title="Memory">
+			<p class="mb-2 text-[0.6875rem] text-gray-500 dark:text-gray-400">
+				How much recalled memory reaches the prompt each turn. The block is always built
+				and placed before the newest turn; this only sets how large it may be.
+			</p>
+
+			<UserSettingRow
+				let:labelId
+				label="Memory block size"
+				description="Character budget for the memory block. 0 uses the server default (28000). Still capped by the engine's context window share, so a large value cannot outgrow a smaller machine."
+			>
+				<input
+					id={`${labelId}-control`}
+					type="number"
+					min="0"
+					step="1000"
+					class="w-24 rounded-lg border border-gray-100/50 bg-gray-50/40 px-2 py-1 text-right text-xs tabular-nums text-gray-700 outline-hidden dark:border-white/[0.04] dark:bg-white/[0.03] dark:text-gray-300"
+					value={ex.memoryBlockChars ?? 0}
+					on:change={(e) => {
+						const value = parseInt(e.currentTarget.value, 10);
+						saveEx({ memoryBlockChars: Number.isFinite(value) && value > 0 ? value : 0 });
+					}}
+				/>
+			</UserSettingRow>
+		</UserSettingSection>
+
 		<UserSettingSection title={$i18n.t('settings.personal.vibes.sections.ui.title')}>
 			<p class="mb-2 text-[0.6875rem] text-gray-500 dark:text-gray-400">
 				{$i18n.t('settings.personal.vibes.ui.plugins.description')}

@@ -54,6 +54,13 @@ DEFAULTS = {
     # Per-chat retrieval memory. Keeps the original text outside the prompt in a local
     # vector index, and puts the few most relevant passages back on the next turn. This is
     # what survives a compaction: the digest shrinks the transcript, this keeps a copy.
+    # Memory block size. The user-side ceiling on how many characters of recalled memory
+    # reach the prompt each turn. This is a SIZE, not a rewrite: the memory block was
+    # already being built and tail-inserted; this only lets the user say how big it may be.
+    # 0 = use the server default (memories.recall_budget_chars, 28000). The window-share
+    # cap in add_memory_context still applies on top, so a big value cannot outgrow the
+    # engine's context on a smaller machine.
+    "memoryBlockChars": 0,
     "ragMemory": True,           # index this chat and retrieve relevant passages
     "ragTopK": 6,                # passages returned per turn
     "ragMaxChars": 4000,         # character budget for the retrieved block

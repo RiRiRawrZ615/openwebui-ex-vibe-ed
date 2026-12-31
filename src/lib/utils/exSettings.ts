@@ -17,6 +17,7 @@ export type ExSettings = {
 	statsTokenSource: TokenSource;
 	launcherStatus: boolean;
 	verbatimSummary: boolean;
+	memoryBlockChars: number;
 	ragMemory: boolean;
 	ragTopK: number;
 	ragMaxChars: number;
@@ -113,6 +114,7 @@ export const EX_DEFAULTS: ExSettings = {
 	statsTokenSource: 'engine',
 	launcherStatus: true,
 	verbatimSummary: false,
+	memoryBlockChars: 0,
 	ragMemory: true,
 	ragTopK: 6,
 	ragMaxChars: 4000,

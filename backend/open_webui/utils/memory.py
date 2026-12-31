@@ -391,6 +391,21 @@ async def add_memory_context(request, form_data: dict, user, model: dict | None 
     except Exception:
         configured_budget = 28000
 
+    # Per-user override of the memory block size (OpenWebVibes settings tab). 0 means
+    # "use the server default" so an unset value behaves exactly as before. This is the
+    # only prompt-side number this tab exposes and it is a size, not a rewrite: the block
+    # was already built and tail-inserted, this just widens or narrows it. The window-share
+    # cap below still applies, so a large value cannot outgrow a smaller machine's context.
+    try:
+        from open_webui.utils.ex_settings import resolve_ex_settings
+
+        _ex = resolve_ex_settings(user)
+        _user_budget = int(_ex.get('memoryBlockChars') or 0)
+        if _user_budget > 0:
+            configured_budget = _user_budget
+    except Exception:
+        log.debug('memory block size override unavailable', exc_info=True)
+
     # THE BUDGET IS CAPPED BY THE WINDOW, BECAUSE THE WINDOW DIFFERS PER MACHINE.
     #
     # amd runs 1048576, nvidia and home run 524288. A flat budget is therefore not one policy, it
