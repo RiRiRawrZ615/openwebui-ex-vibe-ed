@@ -138,6 +138,9 @@
 		// Declared so the EX stats row can read it without an implicit any. The
 		// template already reads message.usage; the interface just never said so.
 		usage?: Record<string, unknown>;
+		// Turn timing the backend records for every provider (main.py). Read by the
+		// derived-rate fallback in exStats.generationStats; no provider sends a rate of its own.
+		meta?: Record<string, any>;
 		annotation?: { type: string; rating: number };
 	}
 
@@ -380,7 +383,15 @@
 		exSettings.liveStats && message?.role === 'assistant' && !message.done
 			? liveStats(visibleResponseContent, liveElapsedSec, exWindowTokens, liveRate, liveTokenCount)
 			: null;
-	$: exStats = message?.usage ? generationStats(message.usage) : null;
+	// Remote providers send no decode rate, but every message carries the turn's start and end
+	// times in meta (main.py sets them for all backends), so generationStats can derive an honest
+	// turn-average rate when the provider itself reports none. Local engine rates still win
+	// because the provider rate is checked first inside generationStats.
+	$: exTiming = {
+		startedAt: message?.meta?.response_started_at ?? null,
+		endedAt: message?.meta?.response_ended_at ?? null
+	};
+	$: exStats = message?.usage ? generationStats(message.usage, exTiming) : null;
 
 	let edit = false;
 	let editedContent = '';

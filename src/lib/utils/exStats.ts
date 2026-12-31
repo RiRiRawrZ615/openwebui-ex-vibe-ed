@@ -35,7 +35,12 @@ function num(v: unknown): number | null {
 
 export type Stats = Record<string, number>;
 
-export function generationStats(usage: Record<string, unknown> | undefined | null): Stats {
+export type TurnTiming = { startedAt?: number | null; endedAt?: number | null };
+
+export function generationStats(
+	usage: Record<string, unknown> | undefined | null,
+	timing?: TurnTiming | null
+): Stats {
 	const out: Stats = {};
 	if (!usage) return out;
 
@@ -83,6 +88,30 @@ export function generationStats(usage: Record<string, unknown> | undefined | nul
 	}
 
 	if (tps !== null) out['tokens_per_second'] = Math.round(tps * 10) / 10;
+
+	// REMOTE BACKENDS NEVER SEND A RATE.
+	//
+	// llama.cpp and Strata report tokens_per_second / eval_ts and that is authoritative, so it
+	// always wins above. OpenAI-compatible remote providers (OpenRouter, DeepSeek, Anthropic
+	// style) send only input/output token counts, so the chip was simply absent and a turn that
+	// really did run at some speed showed nothing. The message already carries
+	// meta.response_started_at / response_ended_at (set in main.py for every backend, 398 of 400
+	// done rows have both), so a honest turn-level average can be derived from the same two
+	// numbers: output tokens over the wall time the provider actually took.
+	//
+	// Labelled 'derived' rather than 'reported': this is the average over the whole turn
+	// including time to first token, not the decode rate, and the title says so.
+	if (tps === null && outTokens !== null && timing) {
+		const start = num(timing.startedAt);
+		const end = num(timing.endedAt);
+		const seconds = start !== null && end !== null ? end - start : null;
+		if (seconds !== null && seconds > 0.05 && outTokens > 0) {
+			const derived = outTokens / seconds;
+			out['tokens_per_second'] = Math.round(derived * 10) / 10;
+			out['rate_derived'] = 1;
+			if (out['wall_seconds'] === undefined) out['wall_seconds'] = Math.round(seconds * 10) / 10;
+		}
+	}
 
 	// Prompt processing rate, useful on a long context where prefill dominates.
 	const promptTps = num(usage['prompt_per_second']) ?? num(usage['prompt_ts']);
@@ -332,7 +361,11 @@ export function statChips(
 		chips.push({
 			label: 'tok/s',
 			value: oneDecimal(stats['tokens_per_second']),
-			title: approximate ? 'Current arrival rate, estimated' : 'Generation rate reported by the backend'
+			title: approximate
+				? 'Current arrival rate, estimated'
+				: stats['rate_derived']
+					? 'Derived: output tokens over the time the provider took (start to end of the turn). The provider does not report a decode rate, so this is a turn average and includes time to first token'
+					: 'Generation rate reported by the backend'
 		});
 
 	if (tokenSource !== 'engine' && stats['prompt_per_second'])
