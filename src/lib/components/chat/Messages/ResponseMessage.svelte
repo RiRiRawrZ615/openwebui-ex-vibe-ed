@@ -1339,6 +1339,35 @@
 									</button>
 								</Tooltip>
 
+								{#if !readOnly}
+									<Tooltip content={$i18n.t('Quote')} placement="bottom">
+										<button
+											aria-label={$i18n.t('Quote')}
+											class="{isLastMessage || ($settings?.highContrastMode ?? false)
+												? 'visible'
+												: 'hover-reveal'} inline-flex size-7 shrink-0 items-center justify-center p-1.5 hover:bg-black/5 dark:hover:bg-white/5 rounded-lg dark:hover:text-gray-400 hover:text-gray-600 transition"
+											on:click={() => {
+												// Quote in reply: prefix every line so the model reads it as a
+												// citation, not as new instruction. Same affordance ChatGPT
+												// and Claude both carry; here it lands in the composer so
+												// the user can add to it before sending.
+												const quoted = (visibleResponseContent || '')
+													.split('\n')
+													.map((line) => `> ${line}`)
+													.join('\n');
+												setInputText(`${quoted}\n\n`);
+											}}
+										>
+											<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+												<path
+													d="M6 17h3l2-4V7H5v6h3l-2 4Zm8 0h3l2-4V7h-6v6h3l-2 4Z"
+													fill="currentColor"
+												/>
+											</svg>
+										</button>
+									</Tooltip>
+								{/if}
+
 								{#if !readOnly && ($user?.role === 'admin' || ($user?.permissions?.chat?.tts ?? true))}
 									<Tooltip content={$i18n.t('Read Aloud')} placement="bottom">
 										<button
