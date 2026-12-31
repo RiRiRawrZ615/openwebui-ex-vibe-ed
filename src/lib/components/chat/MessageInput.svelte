@@ -22,6 +22,7 @@
 	dayjs.extend(relativeTime);
 
 	import { onMount, tick, getContext, createEventDispatcher } from 'svelte';
+	import { fade } from 'svelte/transition';
 
 	import { createPicker, getAuthToken } from '$lib/utils/google-drive-picker';
 	import { pickAndDownloadFile } from '$lib/utils/onedrive-file-picker';
@@ -979,6 +980,43 @@
 		});
 	};
 
+	// Scroll-to-bottom pill. It used to render whenever autoScroll was false, which meant
+	// that once the user scrolled up it sat over the conversation forever, long after they
+	// stopped scrolling, and it stayed there while they were trying to read the messages
+	// above. It now appears while the user is actually moving away from the bottom, then
+	// fades itself out after a few quiet seconds. Any further scroll re-arms it, and
+	// scrolling back to the bottom hides it immediately because autoScroll turns true.
+	const SCROLL_BUTTON_IDLE_MS = 3000;
+	let scrollButtonVisible = false;
+	let scrollButtonTimer: ReturnType<typeof setTimeout> | null = null;
+
+	const armScrollButtonFade = () => {
+		scrollButtonVisible = true;
+		if (scrollButtonTimer) clearTimeout(scrollButtonTimer);
+		scrollButtonTimer = setTimeout(() => {
+			scrollButtonTimer = null;
+			scrollButtonVisible = false;
+		}, SCROLL_BUTTON_IDLE_MS);
+	};
+
+	const clearScrollButtonFade = () => {
+		if (scrollButtonTimer) {
+			clearTimeout(scrollButtonTimer);
+			scrollButtonTimer = null;
+		}
+		scrollButtonVisible = false;
+	};
+
+	// Arm only on the transition away from the bottom, not on every load. A chat opened
+	// scrolled up should not flash the pill before the user has moved anything.
+	let prevAutoScroll: boolean | null = null;
+	$: {
+		const nowFalse = autoScroll === false && !!history?.currentId;
+		if (nowFalse && prevAutoScroll !== false) armScrollButtonFade();
+		if (!nowFalse) clearScrollButtonFade();
+		prevAutoScroll = autoScroll;
+	}
+
 	const screenCaptureHandler = async () => {
 		try {
 			// Request screen media
@@ -1783,6 +1821,17 @@
 		window.addEventListener('keydown', onKeyDown);
 		window.addEventListener('keyup', onKeyUp);
 
+		// Capture phase so this also sees scroll events on the message container, which is
+		// not a descendant of this component. Re-arms the pill only while the user is
+		// actually scrolling away from the bottom.
+		const onMessagesScroll = (e: Event) => {
+			const target = e.target;
+			if (!(target instanceof HTMLElement)) return;
+			if (target.id !== messagesContainerId) return;
+			if (autoScroll === false) armScrollButtonFade();
+		};
+		window.addEventListener('scroll', onMessagesScroll, true);
+
 		window.addEventListener('focus', onFocus);
 		window.addEventListener('blur', onBlur);
 
@@ -1806,6 +1855,8 @@
 
 			window.removeEventListener('keydown', onKeyDown);
 			window.removeEventListener('keyup', onKeyUp);
+			window.removeEventListener('scroll', onMessagesScroll, true);
+			clearScrollButtonFade();
 
 			window.removeEventListener('focus', onFocus);
 			window.removeEventListener('blur', onBlur);
@@ -1900,15 +1951,17 @@
 							</div>
 						</div>
 					{/if}
-					{#if autoScroll === false && history?.currentId}
+					{#if scrollButtonVisible && autoScroll === false && history?.currentId}
 						<div
 							class=" absolute -top-12 left-0 right-0 flex justify-center z-30 pointer-events-none"
+							transition:fade={{ duration: 220 }}
 						>
 							<button
 								aria-label={$i18n.t('Scroll to bottom')}
 								class=" bg-white border border-gray-100 dark:border-none dark:bg-white/20 p-1.5 rounded-full pointer-events-auto"
 								on:click={() => {
 									autoScroll = true;
+									clearScrollButtonFade();
 									scrollToBottom();
 								}}
 							>
