@@ -895,10 +895,13 @@
 		<div class="flex-auto w-0 pl-1 relative">
 			{#if !compactPreview}
 				<div class="flex items-center gap-1.5 overflow-x-auto scrollbar-hidden whitespace-nowrap">
+					<!-- The small model icon is the MOBILE avatar. On desktop the big avatar beside the
+					     turn already shows (hidden @lg:flex above), so drawing this one too put the same
+					     image twice on one reply. It stays visible below @lg, where the big one is hidden. -->
 					<img
 						src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${model?.id ?? message.model}`}
 						alt=""
-						class="size-5 rounded-md object-contain shrink-0"
+						class="size-5 rounded-md object-contain shrink-0 @lg:hidden"
 					/>
 					<Name>
 						<Tooltip content={localizedModelName} placement="top-start">
