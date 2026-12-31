@@ -322,21 +322,15 @@ export function statChips(
 
 	// One token figure, from one source. The engine count lives in engineStatus.ts, so this is the
 	// front-end side of the choice; gating only here would leave both counters on the row.
-	if (tokenSource === 'both' || tokenSource === 'live') {
-		if (approximate) {
-			if (stats['tokens'] !== undefined)
-				chips.push({
-					label: 'tok',
-					value: `~${groupDigits(stats['tokens'])}`,
-					title: 'Estimated tokens generated so far (front-end arrival count, not the engine)'
-				});
-		} else if (stats['output_tokens'] !== undefined) {
-			chips.push({
-				label: 'out',
-				value: groupDigits(stats['output_tokens']),
-				title: 'Tokens generated (provider usage block)'
-			});
-		}
+	// Only the finished-turn token total is shown here. The live '~tok' estimate was a
+	// number that ticked every 100ms inside the growing message box, which is exactly the
+	// tick RiRi saw as bouncing; the live figure lives beside the engine pulse now.
+	if (!approximate && stats['output_tokens'] !== undefined) {
+		chips.push({
+			label: 'out',
+			value: groupDigits(stats['output_tokens']),
+			title: 'Tokens generated (provider usage block)'
+		});
 	}
 
 	// `in`, `cache` and `t` were removed on RiRi's word (2026-12-31): on a stopped message they
@@ -345,27 +339,14 @@ export function statChips(
 	// already lives on the ctx chip, so the prompt size is not lost, and the generation time
 	// is a number nobody reads. The rate chips below stay: those describe the reply.
 
-	// The rate chips were not gated at all, which is why both counters always appeared no matter what
-	// the source setting said. The token figures respected the choice and the rates did not, so the row
-	// showed the front-end arrival rate and the engine rate side by side and the switch only moved the
-	// token half. One gate per side: this side shows when the source is live or both.
-	if (tokenSource !== 'engine' && stats['tokens_per_second'])
-		chips.push({
-			label: 'tok/s',
-			value: oneDecimal(stats['tokens_per_second']),
-			title: approximate
-				? 'Current arrival rate, estimated'
-				: stats['rate_derived']
-					? 'Derived: output tokens over the time the provider took (start to end of the turn). The provider does not report a decode rate, so this is a turn average and includes time to first token'
-					: 'Generation rate reported by the backend'
-		});
-
-	if (tokenSource !== 'engine' && stats['prompt_per_second'])
-		chips.push({
-			label: 'prefill',
-			value: oneDecimal(stats['prompt_per_second']),
-			title: 'Prompt processing rate'
-		});
+	// The rate chips (live tok/s, engine tok/s, prefill) are gone from this row (RiRi,
+	// 2026-12-31). The rate is drawn by the TokRate chip beside the engine pulse in the
+	// composer now, from whichever counter the setting picks. Drawing it here as well put the
+	// same number in two places, and this one was inside the message box that grows while a
+	// reply streams, where any ticking figure bounces.
+	//
+	// What stays: the output token count for this turn (out), which is a per-turn total and
+	// not a rate.
 
 	return chips;
 }export type RolloverState = {

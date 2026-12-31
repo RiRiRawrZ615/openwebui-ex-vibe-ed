@@ -38,11 +38,8 @@ leading tilde. Once the provider sends its usage block they are replaced with re
 	// The window figure is only meaningful during a turn, when the caller is tracking the
 	// message-list estimate. Showing it on a finished message would imply the window is still
 	// moving.
-	// When the engine reports a request size, the ctx chip (from engineChips) already carries
-	// the window fill, so the fallback `window` chip below must not also render: both showed
-	// the same fill over the same window (RiRi, 2026-12-31). Only the message-list estimate is
-	// shown when no ctx chip exists.
-	$: hasCtxChip = engineChips.some((chip) => chip.label === 'ctx');
+	// The window chip that used to fall back to the message-list estimate is gone: the context
+	// ring beside the terminal icon owns that figure now.
 	$: chips = [...statChips(stats, approximate, tokenSource), ...engineChips];
 
 	// --- Why this row no longer bounces ------------------------------------------------
@@ -97,34 +94,13 @@ leading tilde. Once the provider sends its usage block they are replaced with re
 			</span>
 		{/each}
 
-		{#if approximate && !hasCtxChip && (windowInfo?.fill ?? windowTokens)}
-			{@const info = windowInfo ?? { fill: windowTokens ?? null, source: 'estimate', window: null }}
-			<span
-				class="inline-flex h-full min-w-[10rem] items-center gap-1 overflow-hidden whitespace-nowrap rounded-md bg-white px-1.5 text-gray-500 dark:bg-gray-900 dark:text-gray-400"
-				title={info.source === 'estimate'
-					? 'Estimated size of the message list sent to the model. Excludes the system prompt and tool schemas.'
-					: `Window fill, source ${info.source}. Against the engine's configured window when known`}
+		<!-- The "no usage" note was removed (RiRi, 2026-12-31): it read as a duplicate
+		     context/window readout on every stopped message. A row with no figures simply
+		     does not draw, which is what StatsRow already does when chips is empty. -->
+		{#if approximate}
+			<span class="flex h-full w-9 shrink-0 items-center text-gray-400 dark:text-gray-600"
+				><span title="Provider has not sent its usage block yet">est</span></span
 			>
-				<span class="shrink-0 text-gray-400 dark:text-gray-500">window</span>
-				<span class="min-w-0 truncate tabular-nums text-gray-600 dark:text-gray-300">
-					{groupDigits(info.fill ?? 0)}{#if info.window} / {groupDigits(info.window)}{/if}
-				</span>
-			</span>
 		{/if}
-
-		<!-- These two sit in a fixed-width slot so toggling them cannot move the row. -->
-		<span class="flex h-full w-14 shrink-0 items-center text-gray-400 dark:text-gray-600">
-			{#if approximate}
-				<span title="Provider has not sent its usage block yet">est</span>
-			{:else if usageMissing}
-				<!-- Says why the token figures are missing, in the row, where the reader is looking for
-				     them. Silence was the actual problem: an absent row is indistinguishable from a
-				     broken one. -->
-				<span
-					title="This message has no stored usage block, so there are no per-turn token figures to show. The engine chips above come from the live engine log and are unaffected."
-					>no usage</span
-				>
-			{/if}
-		</span>
 	</div>
 {/if}

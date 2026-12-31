@@ -618,10 +618,20 @@
 	$: contextTokens = formatTokenCount(
 		statusContextUsage?.estimated_tokens || statusContextUsage?.tokens || 0
 	);
+	$: contextRawTokens =
+		statusContextUsage?.estimated_tokens || statusContextUsage?.tokens || 0;
 	$: contextValue = statusContextUsage
 		? contextHasThreshold
 			? `${contextPercent}% ${contextTokens}/${formatTokenCount(contextThresholdValue)}`
 			: `${contextTokens} ${$i18n.t('tokens')}`
+		: $i18n.t('unknown');
+	// The tooltip/title on the ring is the compact form (68k). The panel you get by CLICKING
+	// the ring is the place with room, so it shows the exact figure and the window it is
+	// measured against instead of repeating the abbreviation.
+	$: contextFullValue = statusContextUsage
+		? contextHasThreshold
+			? `${contextPercent}%  ${Number(contextRawTokens).toLocaleString('en-US')} / ${Number(contextThresholdValue).toLocaleString('en-US')}`
+			: `${Number(contextRawTokens).toLocaleString('en-US')} ${$i18n.t('tokens')}`
 		: $i18n.t('unknown');
 	$: contextBarPercent = contextHasThreshold ? Math.min(contextPercent, 100) : 0;
 
@@ -2164,12 +2174,12 @@
 
 								<div class="space-y-0.5 px-3 pb-2">
 									<div class="rounded-xl py-0.5 text-gray-600 dark:text-gray-400">
-										<div class="flex min-h-4 items-center gap-3">
+										<div class="flex min-h-4 items-start gap-3">
 											<span class="min-w-0 flex-1 truncate">{$i18n.t('Context usage')}</span>
 											<span
-												class="shrink-0 font-mono text-[0.625rem] text-gray-400 dark:text-gray-600"
+												class="shrink-0 text-right font-mono text-[0.625rem] tabular-nums text-gray-400 dark:text-gray-600"
 											>
-												{contextValue}
+												{contextFullValue}
 											</span>
 										</div>
 										{#if contextHasThreshold}
@@ -2728,52 +2738,10 @@
 									{/if}
 
 									<div class="ml-1 flex gap-1.5 shrink-0">
-										{#if (selectedToolIds ?? []).length > 0 && $visibleControls['chat.selected_tools']}
-											<Tooltip
-												content={$i18n.t('{{COUNT}} Available Tools', {
-													COUNT: (selectedToolIds ?? []).length
-												})}
-											>
-												<button
-													class="translate-y-[0.5px] px-1 flex gap-1 items-center text-gray-600 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-200 rounded-lg self-center transition"
-													aria-label={$i18n.t('Available Tools')}
-													type="button"
-													on:click={() => {
-														showTools = !showTools;
-													}}
-												>
-													<Wrench className="size-4" strokeWidth="1.75" />
-
-													<span class="text-sm">
-														{(selectedToolIds ?? []).length}
-													</span>
-												</button>
-											</Tooltip>
-										{/if}
-
-										{#if (selectedSkillIds ?? []).length > 0 && $visibleControls['chat.selected_skills']}
-											<Tooltip
-												content={$i18n.t('{{COUNT}} Available Skills', {
-													COUNT: (selectedSkillIds ?? []).length
-												})}
-											>
-												<button
-													class="translate-y-[0.5px] px-1 flex gap-1 items-center text-gray-600 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-200 rounded-lg self-center transition"
-													aria-label={$i18n.t('Available Skills')}
-													type="button"
-													on:click={() => {
-														showSkills = !showSkills;
-													}}
-												>
-													<Cube className="size-4" strokeWidth="1.75" />
-
-													<span class="text-sm">
-														{(selectedSkillIds ?? []).length}
-													</span>
-												</button>
-											</Tooltip>
-										{/if}
-
+										<!-- The Available Tools / Available Skills counters that used to sit
+										     here were removed (RiRi, 2026-12-31): the same lists already
+										     live in the Integrations menu behind the Component icon, and
+										     drawing the counts twice put two places to click for one thing. -->
 										{#each selectedFilterIds as filterId (filterId)}
 											{@const filter = toggleFilters.find((f) => f.id === filterId)}
 											{#if filter && $visibleControls['chat.selected_filters']}
