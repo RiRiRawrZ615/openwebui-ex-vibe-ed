@@ -160,6 +160,48 @@
 
 			<UserSettingRow
 				let:labelId
+				label="tok/s chip"
+				description="The tok/s figure beside the engine phase chip above the composer. It shows whichever counter the token source below picks. Off hides the chip entirely; the counter keeps running."
+			>
+				<Switch
+					state={ex.showTokRate !== false}
+					ariaLabelledbyId={labelId}
+					on:change={(e) => {
+						saveEx({ showTokRate: e.detail });
+					}}
+				/>
+			</UserSettingRow>
+
+			<UserSettingRow
+				let:labelId
+				label="Context ring"
+				description="The filling ring beside the terminal icon. Click it for the full used/total figures and the rest of the status panel. Off hides the ring; the figure is still computed."
+			>
+				<Switch
+					state={ex.showContextRing !== false}
+					ariaLabelledbyId={labelId}
+					on:change={(e) => {
+						saveEx({ showContextRing: e.detail });
+					}}
+				/>
+			</UserSettingRow>
+
+			<UserSettingRow
+				let:labelId
+				label="Context short figure"
+				description="The small '68k/1M' text beside the ring. Off leaves just the ring, so nothing numeric is drawn in the composer at all."
+			>
+				<Switch
+					state={ex.showContextShort !== false}
+					ariaLabelledbyId={labelId}
+					on:change={(e) => {
+						saveEx({ showContextShort: e.detail });
+					}}
+				/>
+			</UserSettingRow>
+
+			<UserSettingRow
+				let:labelId
 				label="Prefill eta"
 				description="Seconds of prompt left to read, during prefill only. There is no eta while the model is thinking or answering: the generation budget is a cap, not an expected length."
 			>

@@ -53,6 +53,7 @@
 		sideChatRequest,
 		visibleControls
 	} from '$lib/stores';
+	import { resolveExSettings } from '$lib/utils/exSettings';
 
 	import {
 		convertHeicToJpeg,
@@ -286,6 +287,7 @@
 
 	let showValvesModal = false;
 	let showStatusPanel = false;
+	let statusPanelElement: HTMLElement;
 	let copiedStatusChatId = false;
 	let selectedValvesType = 'tool'; // 'tool' or 'function'
 	let selectedValvesItemId = null;
@@ -515,7 +517,7 @@
 	};
 
 	const formatTokenCount = (value: number) => {
-		if (value >= 1_000_000) return `${trimNumber(value / 1_000_000)}m`;
+		if (value >= 1_000_000) return `${trimNumber(value / 1_000_000)}M`;
 		if (value >= 1_000) return `${trimNumber(value / 1_000)}k`;
 		return String(value ?? 0);
 	};
@@ -589,12 +591,18 @@
 		const ids = [atSelectedModel?.id, ...selectedModels].filter(Boolean);
 		for (const id of ids) {
 			const m = $models.find((x) => x.id === id);
-			const n = Number(m?.info?.meta?.n_ctx ?? m?.info?.params?.n_ctx ?? 0);
+			// /api/models sends meta.n_ctx at the TOP level of the model entry, not only
+			// under info.meta, so both shapes have to be checked or the ring never sees a window.
+			const n = Number(
+				m?.meta?.n_ctx ?? m?.info?.meta?.n_ctx ?? m?.info?.params?.n_ctx ?? 0
+			);
 			if (Number.isFinite(n) && n > 0) return n;
 		}
 		return null;
 	})();
 
+	// Composer readout switches: the status strip's chips are each toggleable.
+	$: exContextSettings = resolveExSettings($settings);
 	$: statusContextUsage = contextUsage ?? getLocalContextUsage(history, $settings?.system ?? '');
 	$: contextThresholdValue = Number(statusContextUsage?.threshold) > 0
 		? Number(statusContextUsage.threshold)
@@ -630,7 +638,9 @@
 	// measured against instead of repeating the abbreviation.
 	$: contextFullValue = statusContextUsage
 		? contextHasThreshold
-			? `${contextPercent}%  ${Number(contextRawTokens).toLocaleString('en-US')} / ${Number(contextThresholdValue).toLocaleString('en-US')}`
+			? `${contextPercent}%  ${Number(contextRawTokens).toLocaleString('en-US')} / ${Number(
+					contextThresholdValue
+				).toLocaleString('en-US')}`
 			: `${Number(contextRawTokens).toLocaleString('en-US')} ${$i18n.t('tokens')}`
 		: $i18n.t('unknown');
 	$: contextBarPercent = contextHasThreshold ? Math.min(contextPercent, 100) : 0;
@@ -1872,6 +1882,20 @@
 		};
 		window.addEventListener('scroll', onMessagesScroll, true);
 
+		// The status panel used to close only via its own Close button, so it stayed open
+		// while you clicked anywhere else in the chat. A pointerdown anywhere outside the
+		// panel closes it, which is how a popover is expected to behave. Capture phase so a
+		// click on an element that stops propagation still counts as outside.
+		const onWindowPointerDown = (e: PointerEvent) => {
+			if (!showStatusPanel) return;
+			const el = statusPanelElement;
+			if (!el) return;
+			const target = e.target;
+			if (target instanceof Node && el.contains(target)) return;
+			showStatusPanel = false;
+		};
+		window.addEventListener('pointerdown', onWindowPointerDown, true);
+
 		window.addEventListener('focus', onFocus);
 		window.addEventListener('blur', onBlur);
 
@@ -1896,6 +1920,7 @@
 			window.removeEventListener('keydown', onKeyDown);
 			window.removeEventListener('keyup', onKeyUp);
 			window.removeEventListener('scroll', onMessagesScroll, true);
+			window.removeEventListener('pointerdown', onWindowPointerDown, true);
 			clearScrollButtonFade();
 
 			window.removeEventListener('focus', onFocus);
@@ -2155,7 +2180,10 @@
 						{/if}
 
 						{#if showStatusPanel}
-							<div class="mx-1 rounded-2xl bg-white text-xs dark:bg-gray-900">
+							<div
+								bind:this={statusPanelElement}
+								class="mx-1 rounded-2xl bg-white text-xs dark:bg-gray-900"
+							>
 								<div class="flex items-center justify-between px-3 py-1.5">
 									<div class="flex items-center gap-1.5 text-xs text-gray-700 dark:text-gray-300">
 										<span>{$i18n.t('Status')}</span>
@@ -2896,26 +2924,30 @@
 										     The percentage is the ring; the numbers are behind a click, which is
 										     the same panel the status entry opens. No numbers are drawn next to
 										     the ring, so nothing here can be mistaken for a leftover chip. -->
-										{#if contextHasThreshold}
-											<ContextWheel
-												percent={contextPercent ?? 0}
-												tokens={contextTokens}
-												window={formatTokenCount(contextThresholdValue)}
-												title={contextValue}
-												on:click={() => {
-													showStatusPanel = true;
-												}}
-											/>
-										{:else if statusContextUsage?.tokens}
-											<ContextWheel
-												percent={0}
-												tokens={contextTokens}
-												window={''}
-												title={contextValue}
-												on:click={() => {
-													showStatusPanel = true;
-												}}
-											/>
+										{#if exContextSettings.showContextRing !== false}
+											{#if contextHasThreshold}
+												<ContextWheel
+													percent={contextPercent ?? 0}
+													tokens={contextTokens}
+													window={formatTokenCount(contextThresholdValue)}
+													title={contextValue}
+													showCompact={exContextSettings.showContextShort !== false}
+													on:click={() => {
+														showStatusPanel = true;
+													}}
+												/>
+											{:else if statusContextUsage?.tokens}
+												<ContextWheel
+													percent={0}
+													tokens={contextTokens}
+													window={''}
+													title={contextValue}
+													showCompact={exContextSettings.showContextShort !== false}
+													on:click={() => {
+														showStatusPanel = true;
+													}}
+												/>
+											{/if}
 										{/if}
 
 										{#each pendingOAuthTools as pendingTool (pendingTool.id)}

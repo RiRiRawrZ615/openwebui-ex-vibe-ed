@@ -15,6 +15,9 @@ export type ExSettings = {
 	loopThreshold: number;
 	liveStats: boolean;
 	showInfoIcon: boolean;
+	showTokRate: boolean;
+	showContextRing: boolean;
+	showContextShort: boolean;
 	toolsDefaultActive: boolean;
 	statsTokenSource: TokenSource;
 	launcherStatus: boolean;
@@ -115,6 +118,9 @@ export const EX_DEFAULTS: ExSettings = {
 	loopThreshold: 3,
 	liveStats: true,
 	showInfoIcon: false,
+	showTokRate: true,
+	showContextRing: true,
+	showContextShort: true,
 	toolsDefaultActive: true,
 	statsTokenSource: 'engine',
 	launcherStatus: true,

@@ -44,6 +44,13 @@ DEFAULTS = {
     "reasoningRepeats": 0,      # 0 = never stop on a repeated reasoning opening
     "liveStats": True,           # tok/s during generation
     "showInfoIcon": False,       # the i icon repeats the stats row, so it is off by default
+    # Composer readout switches (2026-12-31). The status strip above the composer now carries
+    # several separate figures, and each one is its own toggle so an unwanted chip can be
+    # hidden without losing the rest. All default on, matching the chips' previous always-on
+    # behaviour.
+    "showTokRate": True,         # tok/s chip beside the engine pulse
+    "showContextRing": True,     # context ring + "68k/1M" beside the terminal icon
+    "showContextShort": True,    # the short xxk/xxM text beside the ring (edge of the ring itself)
     # Two token counters exist: the engine's own count read from the log, and the front-end's live
     # arrival count. They are different measurements, so the row shows one. "both" is available when
     # someone wants the two figures side by side and can tell them apart.

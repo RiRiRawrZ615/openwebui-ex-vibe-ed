@@ -21,7 +21,10 @@ box that grows as a reply streams, and that is exactly where numbers bounce. -->
 	let timer: ReturnType<typeof setInterval> | null = null;
 
 	$: exSettings = resolveExSettings($settings);
-	$: enabled = exSettings.engineStatus !== false && exSettings.liveStats !== false;
+	$: enabled =
+		exSettings.engineStatus !== false &&
+		exSettings.liveStats !== false &&
+		exSettings.showTokRate !== false;
 	$: source = exSettings.statsTokenSource === 'live' ? 'live' : 'engine';
 
 	onMount(() => {

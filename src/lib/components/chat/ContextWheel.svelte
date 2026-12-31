@@ -19,6 +19,8 @@ so nothing about the underlying measurement changed. Only where it is shown did.
 	export let tokens = '';
 	export let window = '';
 	export let title = '';
+	// Show the short '68k/1M' text beside the ring. The ring itself stays when this is off.
+	export let showCompact = true;
 
 	const R = 8;
 	const CIRC = 2 * Math.PI * R;
@@ -30,11 +32,14 @@ so nothing about the underlying measurement changed. Only where it is shown did.
 	$: tone =
 		pct >= 90 ? 'text-red-500' : pct >= 75 ? 'text-amber-500' : 'text-gray-400 dark:text-gray-500';
 	$: label = title || `${pct}% ${tokens}${window ? `/${window}` : ''}`;
+	// Short line beside the ring: used/total in the abbreviated form (68k/1M). The exact
+	// figures live in the panel the ring opens, so this stays a glanceable summary.
+	$: compact = window ? `${tokens}/${window}` : tokens;
 </script>
 
 <button
 	type="button"
-	class="group flex items-center rounded-full p-[0.375rem] text-gray-600 transition-colors duration-150 hover:bg-gray-50 dark:text-gray-300 dark:hover:bg-gray-800"
+	class="group flex items-center gap-0.5 rounded-full p-[0.375rem] text-gray-600 transition-colors duration-150 hover:bg-gray-50 dark:text-gray-300 dark:hover:bg-gray-800"
 	title={label}
 	aria-label={label}
 	on:click={() => dispatch('click')}
@@ -53,4 +58,7 @@ so nothing about the underlying measurement changed. Only where it is shown did.
 			class={tone}
 		/>
 	</svg>
+	{#if showCompact}
+		<span class="ml-1 font-mono text-[0.6875rem] leading-none tabular-nums {tone}">{compact}</span>
+	{/if}
 </button>

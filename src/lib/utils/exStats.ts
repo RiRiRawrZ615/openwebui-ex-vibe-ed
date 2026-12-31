@@ -322,16 +322,9 @@ export function statChips(
 
 	// One token figure, from one source. The engine count lives in engineStatus.ts, so this is the
 	// front-end side of the choice; gating only here would leave both counters on the row.
-	// Only the finished-turn token total is shown here. The live '~tok' estimate was a
-	// number that ticked every 100ms inside the growing message box, which is exactly the
-	// tick RiRi saw as bouncing; the live figure lives beside the engine pulse now.
-	if (!approximate && stats['output_tokens'] !== undefined) {
-		chips.push({
-			label: 'out',
-			value: groupDigits(stats['output_tokens']),
-			title: 'Tokens generated (provider usage block)'
-		});
-	}
+	// The 'out' token count was removed too (RiRi, 2026-12-31): a bare "out 2,748" chip
+	// under a finished reply is a number nobody reads, and it was the last chip left on the
+	// row. That row is now empty for a normal turn, so it does not draw at all.
 
 	// `in`, `cache` and `t` were removed on RiRi's word (2026-12-31): on a stopped message they
 	// read `in 59,134  cache 59,117  t 23.6s`, which says nothing a reader can act on and only

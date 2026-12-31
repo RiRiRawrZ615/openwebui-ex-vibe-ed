@@ -585,7 +585,7 @@
 				     could otherwise scroll its last action buttons underneath it. Same idea as the
 				     old 72px spacer, but sized to the strip that actually overlaps. -->
 				<div class="pb-2 md:pb-4" />
-				<div class="h-8 md:h-9" aria-hidden="true" />
+				<div class="h-10 md:h-12" aria-hidden="true" />
 				{#if bottomPadding}
 					<div class="pb-1 md:pb-2" />
 				{/if}
