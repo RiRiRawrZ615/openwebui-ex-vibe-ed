@@ -11,13 +11,13 @@ themeable down to the hex value, the numbers it shows you are honest, and a usef
 ships built in and enabled by default.</p>
 
 <p align="center">
-  <img src="docs/screenshots/main-screen.jpg" width="420" alt="Main screen on mobile: fork icon, model chip, last-turn stats pill, compact composer" />
-  <img src="docs/screenshots/test-chat.jpg" width="420" alt="Test chat: grouped thinking, assistant bubble, per-request stats chips" />
+  <img src="docs/screenshots/main-screen.jpg" width="420" alt="New chat: wrapped model name, context ring, empty composer" />
+  <img src="docs/screenshots/test-chat.jpg" width="420" alt="Test chat: user bubble right, assistant reply left, context ring with used and total" />
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/themes-screen.jpg" width="420" alt="Themes tab: hex ramp fields, gradient stops, wallpaper, WCAG-measured pairings" />
-  <img src="docs/screenshots/openwebvibes-menu.jpg" width="420" alt="OpenWebVibes tab: engine status controls and token counter source" />
+  <img src="docs/screenshots/themes-screen.jpg" width="420" alt="Themes tab: presets, hex ramp fields, WCAG-measured pairings" />
+  <img src="docs/screenshots/openwebvibes-menu.jpg" width="420" alt="OpenWebVibes tab: engine status, per-chip toggles, memory and tool settings" />
 </p>
 
 <p align="center">
@@ -28,7 +28,7 @@ ships built in and enabled by default.</p>
 ![GitHub forks](https://img.shields.io/github/forks/RiRiRawrZ615/openwebui-ex-vibe-ed?style=social)
 ![GitHub repo size](https://img.shields.io/github/repo-size/RiRiRawrZ615/openwebui-ex-vibe-ed)
 ![GitHub last commit](https://img.shields.io/github/last-commit/RiRiRawrZ615/openwebui-ex-vibe-ed?color=red)
-[![Release](https://img.shields.io/badge/release-1.2.4-orange.svg)](https://github.com/RiRiRawrZ615/openwebui-ex-vibe-ed/releases)
+[![Release](https://img.shields.io/badge/release-1.3.0-orange.svg)](https://github.com/RiRiRawrZ615/openwebui-ex-vibe-ed/releases)
 
 ---
 
@@ -51,8 +51,9 @@ the fork says so everywhere it matters.
 
 ## What it does differently than stock
 
-- **Real theming.** Light, dark and OLED-dark class swapping plus a user-editable color ramp,
-  all measured for contrast before a pairing is allowed to emit CSS. See the Themes screenshot.
+- **Real theming.** Eleven presets to start from, then light, dark and OLED-dark class swapping
+  plus a user-editable color ramp, all measured for contrast before a pairing is allowed to emit
+  CSS. See the Themes screenshot.
 - **A built-in agent toolset.** Nine tools ship with the app, enabled by default, each switchable
   and each editable with edits that survive updates (details below).
 - **Reasoning stays next to the answer.** Thinking renders as its own collapsible line, in place,
@@ -60,8 +61,11 @@ the fork says so everywhere it matters.
   bundled with tool activity or dumped as a wall.
 - **Tool calls are collected, not inline.** A turn's tool activity goes into one collapsible panel
   so the reply body stays continuous prose.
-- **Stats are honest.** `in` reports the current request, not a running total; engine-side and
-  front-end counters are kept separate and labelled; estimates are marked as estimates.
+- **Stats are honest and out of the way.** The context window is a ring beside the terminal
+  icon that fills as the chat grows, click it for the exact used and total. The live tok/s chip
+  sits by the engine phase chip above the composer, and only while a turn is running. Each of
+  those is its own toggle, and the row under a finished message no longer ticks while text
+  streams in.
 - **Streaming is paced** so a backend that sends text in bursts still reads smoothly.
 - **The composer is compact on mobile.** Model and terminal selectors collapse to icon plus
   chevron on small screens so the row never scrolls or clips.
