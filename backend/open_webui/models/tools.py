@@ -70,7 +70,7 @@ class ToolModel(BaseModel):
         # '2 validation errors for ToolModel ... int_type' at startup, which
         # takes the whole app down). Coerce None to now() the same way
         # SkillModel coerces NULL data.
-        return int(time.time()) if v is None else v
+        return int(time.time()) if v is None else int(float(v))
 
     model_config = ConfigDict(from_attributes=True)  # enables ORM mapping
 

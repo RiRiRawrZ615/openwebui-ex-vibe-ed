@@ -1312,6 +1312,63 @@ async def terminal_event_handler(
         )
 
 
+NEMO_CALL_RE = re.compile(r"\[TOOL_CALLS\]\s*([A-Za-z0-9_.\-]+)\s*\[ARGS\]")
+
+
+def _bracket_tool_calls_to_json(content):
+    """Megatron-family (Mistral v15 / NemoChonk) bracket tool calls -> the task-model JSON shape.
+
+    NemoChonk writes [TOOL_CALLS]name[ARGS]{"k": v} with no closing tags; the JSON slice in the
+    legacy handler would keep only the arguments and drop the name. Returns None when the
+    content carries no bracket call, so every other model's path is untouched.
+    """
+    if not content or "[TOOL_CALLS]" not in content:
+        return None
+    calls = []
+    pos = 0
+    while True:
+        m = NEMO_CALL_RE.search(content, pos)
+        if not m:
+            break
+        rest = content[m.end():]
+        nxt = NEMO_CALL_RE.search(rest)
+        chunk = (rest[:nxt.start()] if nxt else rest).strip()
+        params = {}
+        if chunk.startswith("{"):
+            depth = 0
+            in_str = False
+            esc = False
+            end = -1
+            for i, c in enumerate(chunk):
+                if in_str:
+                    if esc:
+                        esc = False
+                    elif c == "\\":
+                        esc = True
+                    elif c == '"':
+                        in_str = False
+                else:
+                    if c == '"':
+                        in_str = True
+                    elif c == "{":
+                        depth += 1
+                    elif c == "}":
+                        depth -= 1
+                        if depth == 0:
+                            end = i + 1
+                            break
+            raw = chunk[:end] if end > 0 else chunk
+            try:
+                parsed = JSONCodec.loads(raw)
+                if isinstance(parsed, dict):
+                    params = parsed
+            except Exception:
+                params = {}
+        calls.append({"name": m.group(1), "parameters": params})
+        pos = m.end()
+    return JSONCodec.dumps({"tool_calls": calls}) if calls else None
+
+
 async def chat_completion_tools_handler(
     request: Request, body: dict, extra_params: dict, user: UserModel, models, tools
 ) -> tuple[dict, dict]:
@@ -1416,6 +1473,13 @@ async def chat_completion_tools_handler(
             return body, {}
 
         try:
+            # MEGATRON / Mistral-v15 bracket tool calls (2026-12-25, kept 2026-12-31).
+            # NemoChonk-family models answer [TOOL_CALLS]name[ARGS]{...} with no closing
+            # tags. The JSON slice below would keep only the arguments and drop the name,
+            # so convert first. Other models never match, so their path is untouched.
+            _adapted = _bracket_tool_calls_to_json(content)
+            if _adapted is not None:
+                content = _adapted
             content = content[content.find('{') : content.rfind('}') + 1]
             if not content:
                 raise Exception('No JSON object found in the response')
