@@ -1,5 +1,9 @@
 <script lang="ts">
 	import EditPencilIcon from '$lib/components/layout/Sidebar/icons/EditPencil.svelte';
+	import SpeakerWave from '$lib/components/icons/SpeakerWave.svelte';
+	import Play from '$lib/components/icons/Play.svelte';
+	import ThumbUp from '$lib/components/icons/ThumbUp.svelte';
+	import ThumbDown from '$lib/components/icons/ThumbDown.svelte';
 	import CopyIcon from '$lib/components/layout/Sidebar/icons/Copy.svelte';
 	import TrashIcon from '$lib/components/layout/Sidebar/icons/Trash.svelte';
 	import ChevronRightIcon from '$lib/components/layout/Sidebar/icons/ChevronRight.svelte';
@@ -1412,51 +1416,9 @@
 													/>
 												</svg>
 											{:else if speaking}
-												<svg
-													class="size-4"
-													aria-hidden="true"
-													viewBox="0 0 24 24"
-													stroke-width="1.5"
-													fill="none"
-													xmlns="http://www.w3.org/2000/svg"
-												>
-													<path
-														d="M18 14L20.0005 12M22 10L20.0005 12M20.0005 12L18 10M20.0005 12L22 14"
-														stroke="currentColor"
-														stroke-linecap="round"
-														stroke-linejoin="round"
-													/>
-													<path
-														d="M2 13.8571V10.1429C2 9.03829 2.89543 8.14286 4 8.14286H6.9C7.09569 8.14286 7.28708 8.08544 7.45046 7.97772L13.4495 4.02228C14.1144 3.5839 15 4.06075 15 4.85714V19.1429C15 19.9392 14.1144 20.4161 13.4495 19.9777L7.45046 16.0223C7.28708 15.9146 7.09569 15.8571 6.9 15.8571H4C2.89543 15.8571 2 14.9617 2 13.8571Z"
-														stroke="currentColor"
-													/>
-												</svg>
+												<SpeakerWave className="size-4" />
 											{:else}
-												<svg
-													class="size-4"
-													aria-hidden="true"
-													viewBox="0 0 24 24"
-													stroke-width="1.5"
-													fill="none"
-													xmlns="http://www.w3.org/2000/svg"
-												>
-													<path
-														d="M1 13.8571V10.1429C1 9.03829 1.89543 8.14286 3 8.14286H5.9C6.09569 8.14286 6.28708 8.08544 6.45046 7.97772L12.4495 4.02228C13.1144 3.5839 14 4.06075 14 4.85714V19.1429C14 19.9392 13.1144 20.4161 12.4495 19.9777L6.45046 16.0223C6.28708 15.9146 6.09569 15.8571 5.9 15.8571H3C1.89543 15.8571 1 14.9617 1 13.8571Z"
-														stroke="currentColor"
-													/>
-													<path
-														d="M17.5 7.5C17.5 7.5 19 9 19 11.5C19 14 17.5 15.5 17.5 15.5"
-														stroke="currentColor"
-														stroke-linecap="round"
-														stroke-linejoin="round"
-													/>
-													<path
-														d="M20.5 4.5C20.5 4.5 23 7 23 11.5C23 16 20.5 18.5 20.5 18.5"
-														stroke="currentColor"
-														stroke-linecap="round"
-														stroke-linejoin="round"
-													/>
-												</svg>
+												<SpeakerWave className="size-4" />
 											{/if}
 										</button>
 									</Tooltip>
@@ -1596,26 +1558,7 @@
 													}, 0);
 												}}
 											>
-												<svg
-													class="size-4"
-													aria-hidden="true"
-													stroke-width="1.5"
-													viewBox="0 0 24 24"
-													fill="none"
-													xmlns="http://www.w3.org/2000/svg"
-												>
-													<path
-														d="M16.4724 20H4.1C3.76863 20 3.5 19.7314 3.5 19.4V9.6C3.5 9.26863 3.76863 9 4.1 9H6.86762C7.57015 9 8.22116 8.6314 8.5826 8.02899L11.293 3.51161C11.8779 2.53688 13.2554 2.44422 13.9655 3.33186C14.3002 3.75025 14.4081 4.30635 14.2541 4.81956L13.2317 8.22759C13.1162 8.61256 13.4045 9 13.8064 9H18.3815C19.7002 9 20.658 10.254 20.311 11.5262L18.4019 18.5262C18.1646 19.3964 17.3743 20 16.4724 20Z"
-														stroke="currentColor"
-														stroke-linecap="round"
-													/>
-													<path
-														d="M7 20L7 9"
-														stroke="currentColor"
-														stroke-linecap="round"
-														stroke-linejoin="round"
-													/>
-												</svg>
+												<ThumbUp className="size-4" />
 											</button>
 										</Tooltip>
 
@@ -1640,26 +1583,7 @@
 													}, 0);
 												}}
 											>
-												<svg
-													class="size-4"
-													aria-hidden="true"
-													stroke-width="1.5"
-													viewBox="0 0 24 24"
-													fill="none"
-													xmlns="http://www.w3.org/2000/svg"
-												>
-													<path
-														d="M16.4724 3.5H4.1C3.76863 3.5 3.5 3.76863 3.5 4.1V13.9C3.5 14.2314 3.76863 14.5 4.1 14.5H6.86762C7.57015 14.5 8.22116 14.8686 8.5826 15.471L11.293 19.9884C11.8779 20.9631 13.2554 21.0558 13.9655 20.1681C14.3002 19.7497 14.4081 19.1937 14.2541 18.6804L13.2317 15.2724C13.1162 14.8874 13.4045 14.5 13.8064 14.5H18.3815C19.7002 14.5 20.658 13.246 20.311 11.9738L18.4019 4.97376C18.1646 4.10364 17.3743 3.5 16.4724 3.5Z"
-														stroke="currentColor"
-														stroke-linecap="round"
-													/>
-													<path
-														d="M7 14.5L7 3.5"
-														stroke="currentColor"
-														stroke-linecap="round"
-														stroke-linejoin="round"
-													/>
-												</svg>
+												<ThumbDown className="size-4" />
 											</button>
 										</Tooltip>
 									{/if}
@@ -1677,21 +1601,7 @@
 													continueResponse(message);
 												}}
 											>
-												<svg
-													class="size-4"
-													aria-hidden="true"
-													stroke-width="1.5"
-													viewBox="0 0 24 24"
-													fill="none"
-													xmlns="http://www.w3.org/2000/svg"
-												>
-													<path
-														d="M6.90588 4.53682C6.50592 4.2998 6 4.58808 6 5.05299V18.947C6 19.4119 6.50592 19.7002 6.90588 19.4632L18.629 12.5162C19.0211 12.2838 19.0211 11.7162 18.629 11.4838L6.90588 4.53682Z"
-														stroke="currentColor"
-														stroke-linecap="round"
-														stroke-linejoin="round"
-													/>
-												</svg>
+												<Play className="size-4" />
 											</button>
 										</Tooltip>
 									{/if}

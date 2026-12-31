@@ -38,6 +38,11 @@ leading tilde. Once the provider sends its usage block they are replaced with re
 	// The window figure is only meaningful during a turn, when the caller is tracking the
 	// message-list estimate. Showing it on a finished message would imply the window is still
 	// moving.
+	// When the engine reports a request size, the ctx chip (from engineChips) already carries
+	// the window fill, so the fallback `window` chip below must not also render: both showed
+	// the same fill over the same window (RiRi, 2026-12-31). Only the message-list estimate is
+	// shown when no ctx chip exists.
+	$: hasCtxChip = engineChips.some((chip) => chip.label === 'ctx');
 	$: chips = [...statChips(stats, approximate, tokenSource), ...engineChips];
 </script>
 
@@ -56,7 +61,7 @@ leading tilde. Once the provider sends its usage block they are replaced with re
 			</span>
 		{/each}
 
-		{#if approximate && (windowInfo?.fill ?? windowTokens)}
+		{#if approximate && !hasCtxChip && (windowInfo?.fill ?? windowTokens)}
 			{@const info = windowInfo ?? { fill: windowTokens ?? null, source: 'estimate', window: null }}
 			<span
 				class="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-white px-1.5 py-1 text-gray-500 dark:bg-gray-900 dark:text-gray-400"
