@@ -57,7 +57,11 @@
 					content: tooltipContent ?? '',
 					placement,
 					allowHTML,
-					touch,
+					// On touch screens a tap should not open the tooltip. tippy's default
+					// (true) turns the tap into a hover, so tapping an icon showed its label
+					// under the button with no way to make it stop. 'hold' is tippy's own
+					// long-press mode: nothing on tap, show on press-and-hold.
+					touch: touch ? 'hold' : false,
 					trigger: 'mouseenter focusin',
 					onShow: () => {
 						const focused = document.activeElement;

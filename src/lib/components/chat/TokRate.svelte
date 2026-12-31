@@ -38,18 +38,20 @@ box that grows as a reply streams, and that is exactly where numbers bounce. -->
 
 	$: if (enabled) value = engineStatus(exSettings, localStorage.token);
 
-	// The engine's own reading: live turn first, last completed turn as the honest fallback
-	// once the log goes quiet, same rule the pulse applies.
+	// ONLY WHILE GENERATING. This chip exists to be watched during a turn, so a finished
+	// chat should not show a rate at all. It used to fall back to last_done whenever the log
+	// went quiet, which meant that a moment after opening any page the chip appeared with the
+	// previous turn's rate as though the engine were still running. The pulse keeps that
+	// fallback (it is a phase readout and says "last turn"); the rate chip does not.
+	$: engineLive = value?.live !== false;
 	$: engineRate = (() => {
-		if (!value) return null;
-		const src = value.live === false ? value.last_done : value.status;
-		const rate = src?.speed ?? src?.prefill_speed ?? null;
+		if (!value || !engineLive) return null;
+		const rate = value.status?.speed ?? value.status?.prefill_speed ?? null;
 		return typeof rate === 'number' && rate > 0 ? rate : null;
 	})();
 
 	$: rate = source === 'live' ? $liveTokRate || null : engineRate;
 	$: shown = typeof rate === 'number' ? Math.round(rate * 10) / 10 : null;
-	$: stale = source === 'engine' && value?.live === false;
 </script>
 
 {#if enabled && shown !== null}
@@ -57,9 +59,7 @@ box that grows as a reply streams, and that is exactly where numbers bounce. -->
 		class="owv-tok-rate"
 		title={source === 'live'
 			? 'Live arrival rate: tokens landing per second, measured as chunks arrive. Fast, and it is the front-end count.'
-			: stale
-				? "Engine's own rate, from the log of the last completed turn"
-				: "Engine's own rate, from its live log"}
+			: "Engine's own rate, from its live log (shown while a turn is running)"}
 	>
 		<span class="value">{shown}</span>
 		<span class="unit">tok/s</span>
