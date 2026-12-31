@@ -3277,14 +3277,6 @@
 
 	let processingQueueChats = new Set<string>();
 
-	// Queue duplicate guard: identical trimmed text already parked for this chat. Used by
-	// submitHandler so a double-tap cannot stack the same user turn twice; the flush would
-	// otherwise re-broadcast it as a new message with a fresh id. 2026-12-14.
-	const promptAlreadyQueued = (chatId: string, userPrompt: string) =>
-		($chatRequestQueues[chatId] ?? []).some(
-			(item) => String(item?.prompt ?? '').trim() === String(userPrompt ?? '').trim()
-		);
-
 	const processNextInQueue = async (targetChatId: string) => {
 		if (processingQueueChats.has(targetChatId) || targetChatId !== $chatId) return;
 
@@ -3314,24 +3306,6 @@
 		try {
 			const combinedPrompt = queuedMessages.map((m) => m.prompt).join('\n\n');
 			const combinedFiles = queuedMessages.flatMap((m) => m.files);
-
-			// Replay drop: the queue is about to re-send text that already exists as this
-			// chat's most recent user message (a send parked while a turn was active, the
-			// first copy already went out, and this flush would re-broadcast the turn).
-			// Drop it instead of submitting. The backend insert guard is the hard stop;
-			// this saves the wasted request. 2026-12-14.
-			const lastUserMessage = Object.values(history?.messages ?? {})
-				.filter((message: any) => message?.role === 'user')
-				.sort((a: any, b: any) => (a?.timestamp ?? 0) - (b?.timestamp ?? 0))
-				.at(-1);
-			if (lastUserMessage && String(lastUserMessage.content ?? '').trim() === combinedPrompt.trim()) {
-				console.warn('queue replay dropped: prompt already sent as the latest user message');
-				chatRequestQueues.update((q) => ({
-					...q,
-					[targetChatId]: (q[targetChatId] ?? []).filter((m) => !queuedMessageIds.has(m.id))
-				}));
-				return;
-			}
 
 			chatRequestQueues.update((q) => ({
 				...q,
@@ -4263,14 +4237,6 @@
 			(files.length > 0 && files.some((file) => ['uploading', 'error'].includes(file.status)))
 		) {
 			if (bridgeRequest) return { status: 'deferred' };
-			if (promptAlreadyQueued($chatId, userPrompt)) {
-				// Identical text already parked: a second send must not stack a duplicate
-				// turn that the flush would later re-broadcast. 2026-12-14.
-				messageInput?.setText('');
-				prompt = '';
-				files = [];
-				return { status: 'rejected' };
-			}
 			chatRequestQueues.update((q) => ({
 				...q,
 				[$chatId]: [...(q[$chatId] ?? []), { id: uuidv4(), prompt: userPrompt, files }]
@@ -4294,15 +4260,6 @@
 			if (bridgeRequest) return { status: 'deferred' };
 			if ($settings?.enableMessageQueue ?? true) {
 				// Enqueue the request
-				if (promptAlreadyQueued($chatId, userPrompt)) {
-					// Double-tap or retried submit: the identical prompt is already parked
-					// in this chat's queue. Stacking it would re-broadcast the same user
-					// turn with a fresh id when the queue flushes. 2026-12-14.
-					messageInput?.setText('');
-					prompt = '';
-					files = [];
-					return { status: 'rejected' };
-				}
 				const _files = structuredClone(files);
 				chatRequestQueues.update((q) => ({
 					...q,
