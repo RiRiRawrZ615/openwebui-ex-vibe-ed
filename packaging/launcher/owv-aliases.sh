@@ -12,7 +12,12 @@
 # to kill the instance the calling shell is standing inside. --force is the escape hatch, and it
 # is the only way to get past that guard.
 
-OWV_LAUNCHER_DIR="${OWV_LAUNCHER_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+# Private to this file. It used to be OWV_LAUNCHER_DIR, the same name a user's own aliases
+# read as ${OWV_LAUNCHER_DIR:-$HOME/...}. Setting it here (or in profile.d, which sources
+# this) made that default never fire, so user aliases like owv-dev and kill-owv-dirty were
+# silently redirected at the packaged launcher directory. Use a name nothing else claims and
+# leave the environment as we found it.
+_OWV_PKG_LAUNCHER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 shopt -s expand_aliases
 
@@ -28,24 +33,24 @@ for _owv_pkg_guard in launch-owv owv owv-tmux kill-owv owv-kill kill-owv-dirty k
 done
 
 # start
-alias launch-owv="bash $OWV_LAUNCHER_DIR/owv.sh"
-alias owv="bash $OWV_LAUNCHER_DIR/owv.sh"
-alias owv-tmux="tmux new-session -d -s owv \"bash $OWV_LAUNCHER_DIR/owv.sh\""
+alias launch-owv="bash $_OWV_PKG_LAUNCHER_DIR/owv.sh"
+alias owv="bash $_OWV_PKG_LAUNCHER_DIR/owv.sh"
+alias owv-tmux="tmux new-session -d -s owv \"bash $_OWV_PKG_LAUNCHER_DIR/owv.sh\""
 
 # stop
-alias kill-owv="bash $OWV_LAUNCHER_DIR/owv-kill.sh"
+alias kill-owv="bash $_OWV_PKG_LAUNCHER_DIR/owv-kill.sh"
 # A second name for the same thing, because kill-owv can already be defined by the user's shell rc.
 # profile.d runs before .bashrc for a login shell and does not run at all for a non-login
 # interactive shell, so a packaged definition cannot be relied on to win. Measured on two machines
 # where kill-owv still resolved to a stock launcher script. owv-kill is not a name anything else
 # defines, so it is unambiguous.
-alias owv-kill="bash $OWV_LAUNCHER_DIR/owv-kill.sh"
-alias kill-owv-dirty="bash $OWV_LAUNCHER_DIR/owv-kill.sh --force"
-alias kill-owv-ui="bash $OWV_LAUNCHER_DIR/owv-kill.sh --ui-only"
-alias restart-owv="bash $OWV_LAUNCHER_DIR/owv-kill.sh && bash $OWV_LAUNCHER_DIR/owv.sh"
+alias owv-kill="bash $_OWV_PKG_LAUNCHER_DIR/owv-kill.sh"
+alias kill-owv-dirty="bash $_OWV_PKG_LAUNCHER_DIR/owv-kill.sh --force"
+alias kill-owv-ui="bash $_OWV_PKG_LAUNCHER_DIR/owv-kill.sh --ui-only"
+alias restart-owv="bash $_OWV_PKG_LAUNCHER_DIR/owv-kill.sh && bash $_OWV_PKG_LAUNCHER_DIR/owv.sh"
 
 # look
-alias owv-status="bash $OWV_LAUNCHER_DIR/owv-status.sh"
+alias owv-status="bash $_OWV_PKG_LAUNCHER_DIR/owv-status.sh"
 
 # watch. log-oui renamed to log-owv, and the tails now point at the sinks this launcher actually
 # writes. The stock alias named three files and this launcher only ever fed one of them, so two
