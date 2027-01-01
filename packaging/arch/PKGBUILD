@@ -4,14 +4,14 @@
 # here). The frontend is compiled from source with nodejs/npm, because build/ is gitignored and
 # therefore absent from the GitHub tag tarball. The GitHub release also carries a prebuilt
 # .pkg.tar.zst assembled from the same commit for anyone who would rather not run the npm build;
-# install it with: sudo pacman -U ./openwebvibes-1.2.5-1-any.pkg.tar.zst
+# install it with: sudo pacman -U ./openwebvibes-1.3.0-1-any.pkg.tar.zst
 #
 # Python dependencies are NOT bundled, same policy as the rpm: a frozen environment built against
 # one GPU is wrong or dead weight on another. ensure-venv.sh creates the environment on first run
 # against the local interpreter (Arch's python ships venv/ensurepip, so no python-pip package is
 # needed as a dependency).
 pkgname=openwebvibes
-pkgver=1.2.10
+pkgver=1.3.0
 pkgrel=1
 pkgdesc="Open Web Vibes: a personal Open WebUI fork with proportional context management, per-chat retrieval memory, a theme engine, and fleet launcher scripts"
 arch=('any')
@@ -21,7 +21,7 @@ depends=('bash' 'python' 'tmux' 'curl')
 makedepends=('nodejs' 'npm')
 options=('!debug' '!strip')
 source=("$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('5fbab290715d0f502d96beab0bbd88b663119ed7006d341f8424ca356876a196')
+sha256sums=('c70bb8aee56a47ffc16e6bb3951e75164751ca77ee8b70283d95b8cf869db631')
 
 build() {
   cd "$srcdir/openwebui-ex-vibe-ed-$pkgver"
