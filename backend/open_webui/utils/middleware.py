@@ -7750,6 +7750,17 @@ async def streaming_chat_response_handler(response, ctx):
                         item['status'] = 'completed'
 
                 current_output = full_output()
+                # FIX: reasoning items created late in a tool-heavy turn land buried after dozens
+                # of function_call items, so the frontend renders them far down the message and the
+                # user never sees the "Thought for N seconds" block. Move every reasoning item to
+                # the front, preserving its relative order, so thinking is always at the top where
+                # the UI looks for it. Deterministic and idempotent: a turn whose reasoning is
+                # already first is unchanged.
+                if current_output:
+                    _reasoning = [it for it in current_output if isinstance(it, dict) and it.get('type') == 'reasoning']
+                    if _reasoning:
+                        _rest = [it for it in current_output if not (isinstance(it, dict) and it.get('type') == 'reasoning')]
+                        current_output = _reasoning + _rest
                 title = await Chats.get_chat_title_by_id(metadata['chat_id']) if save_to_chat else ''
                 # ROLL THE ROUND INTO THE TURN TOTAL.
                 # current_usage is rebound per provider call, so the bare usage stayed None and the
