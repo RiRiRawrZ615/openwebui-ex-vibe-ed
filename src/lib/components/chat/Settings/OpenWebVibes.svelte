@@ -343,8 +343,8 @@
 					on:change={(e) => saveEx({ thinkingDisplay: e.currentTarget.value })}
 				>
 					<option value="collapsed">collapsed</option>
-					<option value="expanded">expanded</option>
-					<option value="hidden">hidden</option>
+					<option value="expand">expanded</option>
+					<option value="list">list</option>
 				</select>
 			</UserSettingRow>
 		</UserSettingSection>

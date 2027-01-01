@@ -2039,8 +2039,10 @@
 						</div>
 					{/if}
 					{#if scrollButtonVisible && autoScroll === false && history?.currentId}
+						<!-- On a touch screen the pill sits at the left edge: the engine pulse chip is right-aligned
+						     on the same strip, and a centred pill sat on top of it (RiRi, 2027-01-01). -->
 						<div
-							class=" absolute -top-12 left-0 right-0 flex justify-center z-30 pointer-events-none"
+							class=" absolute -top-12 left-0 right-0 flex justify-center pointer-coarse:justify-start pointer-coarse:ps-2 z-30 pointer-events-none"
 							transition:fade={{ duration: 220 }}
 						>
 							<button

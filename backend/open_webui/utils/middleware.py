@@ -6192,6 +6192,10 @@ async def streaming_chat_response_handler(response, ctx):
                                                     output.insert(message_index, reasoning_item)
                                                 else:
                                                     output.append(reasoning_item)
+                                                # EX-REASONING-DIAG: a reasoning item was created from a
+                                                # reasoning_content delta during streaming.
+                                                log.info('EX-REASONING-DIAG created reasoning item chat=%s msg=%s',
+                                                         metadata.get('chat_id'), metadata.get('message_id'))
                                                 await emit_response_completion_event(
                                                     {
                                                         'type': 'response.output_item.added',
@@ -7750,17 +7754,33 @@ async def streaming_chat_response_handler(response, ctx):
                         item['status'] = 'completed'
 
                 current_output = full_output()
-                # FIX: reasoning items created late in a tool-heavy turn land buried after dozens
-                # of function_call items, so the frontend renders them far down the message and the
-                # user never sees the "Thought for N seconds" block. Move every reasoning item to
-                # the front, preserving its relative order, so thinking is always at the top where
-                # the UI looks for it. Deterministic and idempotent: a turn whose reasoning is
-                # already first is unchanged.
+                # REASONING PLACEMENT: the natural pipeline already interleaves thinking with the
+                # actions it precedes (reasoning, tool, tool, reasoning, ...), and the frontend
+                # renders items in stored order. An earlier fix hoisted EVERY reasoning item to the
+                # very top, which made thinking visible but collapsed that interleaving into one
+                # pile above all the outputs. Keep the natural order, and only fall back to hoisting
+                # when reasoning would otherwise land after every other item (the genuine "lost
+                # thinking" case, where a late reasoning block trails the whole turn).
                 if current_output:
-                    _reasoning = [it for it in current_output if isinstance(it, dict) and it.get('type') == 'reasoning']
-                    if _reasoning:
+                    _is_reasoning = [isinstance(it, dict) and it.get('type') == 'reasoning' for it in current_output]
+                    _reasoning_idx = [i for i, r in enumerate(_is_reasoning) if r]
+                    if _reasoning_idx and _reasoning_idx == list(range(len(current_output) - len(_reasoning_idx), len(current_output))):
+                        # reasoning occupies only the trailing positions -> hoist to the front
+                        _reasoning = [it for it in current_output if isinstance(it, dict) and it.get('type') == 'reasoning']
                         _rest = [it for it in current_output if not (isinstance(it, dict) and it.get('type') == 'reasoning')]
                         current_output = _reasoning + _rest
+                # EX-REASONING-DIAG: report at the final save whether the turn's output carries a
+                # reasoning item, so a lost-thinking report can be traced to streaming capture vs a
+                # later overwrite. Remove once the lost-thinking bug is fixed and verified.
+                try:
+                    _diag_types = [it.get('type') for it in current_output if isinstance(it, dict)]
+                    _diag_has_reasoning = 'reasoning' in _diag_types
+                    log.info(
+                        'EX-REASONING-DIAG save chat=%s msg=%s has_reasoning=%s items=%s',
+                        chat_id, metadata.get('message_id'), _diag_has_reasoning, _diag_types[:12],
+                    )
+                except Exception:
+                    pass
                 title = await Chats.get_chat_title_by_id(metadata['chat_id']) if save_to_chat else ''
                 # ROLL THE ROUND INTO THE TURN TOTAL.
                 # current_usage is rebound per provider call, so the bare usage stayed None and the

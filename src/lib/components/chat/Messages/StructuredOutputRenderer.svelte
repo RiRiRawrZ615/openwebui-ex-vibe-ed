@@ -86,6 +86,16 @@
 	} text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition`;
 
 	$: displayItems = buildOutputDisplayItems(output) as OutputDisplayItem[];
+
+	// 'expand' mode marks each reasoning token with open=true; the Collapsible binds to openStates,
+	// so the flag has to be seeded into the map the first time a token is seen or the setting would
+	// have no visible effect (RiRi, 2027-01-01).
+	$: displayItems.forEach((d) => {
+		const token = (d as { token?: { open?: boolean } }).token;
+		if (!token?.open) return;
+		const key = `reason-${messageId}-${d.id}`;
+		if (openStates[key] === undefined) openStates[key] = true;
+	});
 </script>
 
 {#each displayItems as displayItem (displayItem.id)}
