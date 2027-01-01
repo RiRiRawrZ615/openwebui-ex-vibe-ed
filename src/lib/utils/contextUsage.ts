@@ -15,6 +15,12 @@ type ContextMessage = {
 // 4 was). Mirror of estimate_tokens in backend/open_webui/utils/ex_stats.py; change together.
 const CHARS_PER_TOKEN = 3.4;
 
+// A base64 data URL is image/audio bytes, not prose. Counting them as characters made one
+// attached screenshot read as hundreds of thousands of "tokens" and the context ring report a
+// fill larger than the whole window (4.6M/1M). Strip the payload before measuring, the same way
+// the files branch already did; the image's real token cost is charged by the engine, not here.
+const DATA_URL = /data:[\w/+.;=%-]*;base64,[A-Za-z0-9+/=]+/g;
+
 export const estimateTokens = (value: unknown): number => {
 	if (value === null || value === undefined || value === '') return 0;
 	if (typeof value !== 'string') {
@@ -24,7 +30,7 @@ export const estimateTokens = (value: unknown): number => {
 			value = String(value);
 		}
 	}
-	return Math.max(1, Math.floor(String(value).length / CHARS_PER_TOKEN));
+	return Math.max(1, Math.floor(String(value).replace(DATA_URL, '').length / CHARS_PER_TOKEN));
 };
 
 export const estimateMessagesTokens = (messages: ContextMessage[]): number =>
