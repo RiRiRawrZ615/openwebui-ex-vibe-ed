@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- Fork section. Entries below this marker describe upstream Open WebUI, not this build. -->
 
+## [1.3.1] - 2027-01-01
+
+The thinking-visibility release. Tool-heavy turns no longer bury the model's reasoning, the
+thinking-display setting finally does what its labels say, and the post-1.3.0 UI fixes collected
+from a test pass over the real app are bundled in.
+
+### Fixed
+
+- **Thinking no longer disappears in tool-heavy turns.** Reasoning items were being saved after
+  dozens of `function_call` items, so the frontend rendered the message with the thinking buried
+  far down or not at all. The save path now preserves the natural think-act-act order and hoists
+  reasoning to the top only when it strands after every other item, the genuine lost-thinking
+  case. Placement is logged so a future report can be traced to capture versus overwrite.
+- **The thinking-display setting applies.** The OpenWebVibes dropdown offered `expanded` and
+  `hidden`, values the renderer never reads, so picking them changed nothing. It now offers the
+  real modes (`collapsed`, `expand`, `list`), and `expand` seeds the open-state map so expanded
+  thinking stays expanded instead of collapsing on the next render.
+- **The scroll-to-bottom pill no longer overlaps the engine chip on touch screens.** The centred
+  pill sat on top of the right-aligned pulse chip; on coarse pointers it now pins to the left.
+- **The context ring no longer counts image bytes as tokens.** A screenshot's base64 data URL was
+  measured as characters, which read the fill as 4.6M/1M.
+
+### Added
+
+- **Bulk clone in the multi-chat selection bar.** Move, archive and delete already worked on a
+  selection; clone did not, so a batch could not be duplicated.
+- **A raw-files release asset.** The RPM's file payload (backend, build, packaging, tests,
+  CHANGELOG) as a plain zip, for Windows and WSL users and for agents that update by extracting
+  over an existing tree instead of going through rpm or pacman.
+
+### Changed
+
+- **Solid folder icon in the Open Terminal files browser.** 1.3.0 moved the app to solid icons
+  but this browser kept the old outline.
+- **pyodide bumped to ^314.0.8.**
+
 ## [1.3.0] - 2026-12-31
 
 The frontend overhaul: faster first paint, a composer status strip that no longer makes the
