@@ -25,8 +25,13 @@
 	class={`shrink-0 ${className}`}
 >
 	{#if name === 'folder'}
+		<!-- Solid folder, matching the rest of the app (1.3.0 converted the hollow icons to
+		     fill=currentColor); this files browser kept the old iconoir outline. The path overrides
+		     the root's fill=none/stroke so only the folder draws filled. -->
 		<path
-			d="M2 11V4.6C2 4.26863 2.26863 4 2.6 4H8.77805C8.92127 4 9.05977 4.05124 9.16852 4.14445L12.3315 6.85555C12.4402 6.94876 12.5787 7 12.722 7H21.4C21.7314 7 22 7.26863 22 7.6V11M2 11V19.4C2 19.7314 2.26863 20 2.6 20H21.4C21.7314 20 22 19.7314 22 19.4V11M2 11H22"
+			fill="currentColor"
+			stroke="none"
+			d="M19.5 21a3 3 0 0 0 3-3v-4.5a3 3 0 0 0-3-3h-15a3 3 0 0 0-3 3V18a3 3 0 0 0 3 3h15ZM1.5 10.146V6a3 3 0 0 1 3-3h5.379a2.25 2.25 0 0 1 1.59.659l2.122 2.121c.14.141.331.22.53.22H19.5a3 3 0 0 1 3 3v1.146A4.483 4.483 0 0 0 19.5 9h-15a4.483 4.483 0 0 0-3 1.146Z"
 		/>
 	{:else if name === 'page'}
 		<path
