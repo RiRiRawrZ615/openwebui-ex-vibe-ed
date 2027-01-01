@@ -56,6 +56,7 @@
 		deleteAllChats,
 		archiveChatById,
 		deleteChatById,
+		cloneChatById,
 		getChatListBySearchText,
 		markChatsRead
 	} from '$lib/apis/chats';
@@ -110,6 +111,7 @@
 	import DropdownMenu from '../common/DropdownMenu.svelte';
 	import CheckIcon from '../icons/Check.svelte';
 	import ArchiveBoxIcon from '../icons/ArchiveBox.svelte';
+	import CopyIcon from './Sidebar/icons/Copy.svelte';
 	import GarbageBinIcon from '../icons/GarbageBin.svelte';
 	import XMarkIcon from '../icons/XMark.svelte';
 	import ConfirmDialog from '../common/ConfirmDialog.svelte';
@@ -212,6 +214,49 @@
 				);
 			}
 			selectionBusy.set(false);
+			if ($selectedChatIds.size === 0) chatSelection.clear();
+		}
+	};
+
+	// Clone several chats at once. The single-chat menu already clones (Copy icon -> "Clone of
+	// {title}"); the selection bar had move/archive/delete but no clone, so duplicating a batch
+	// meant opening each chat's menu in turn. Each clone keeps its own title ("Clone of {title}");
+	// we do not navigate (there is more than one result), we just refresh the list.
+	const cloneSelectedChats = async () => {
+		const ids = [...$selectedChatIds];
+		if ($selectionBusy || ids.length === 0) return;
+		selectionBusy.set(true);
+		const cloned = new Set<string>();
+		try {
+			for (const id of ids) {
+				try {
+					const existing = await getChatById(localStorage.token, id);
+					const title = existing?.title ?? '';
+					await cloneChatById(
+						localStorage.token,
+						id,
+						$i18n.t('Clone of {{TITLE}}', { TITLE: title })
+					);
+					cloned.add(id);
+				} catch (error) {
+					console.error('Failed to clone chat:', error);
+				}
+			}
+			if (cloned.size > 0) {
+				toast.success($i18n.t('{{count}} chats cloned.', { count: cloned.size }));
+				await refreshChatList(localStorage.token, { refreshPinned: true });
+			}
+		} catch (error) {
+			toast.error(`${error}`);
+		} finally {
+			selectionBusy.set(false);
+			if (cloned.size < ids.length) {
+				toast.error(
+					$i18n.t('Could not clone {{count}} chats. They remain selected so you can try again.', {
+						count: ids.length - cloned.size
+					})
+				);
+			}
 			if ($selectedChatIds.size === 0) chatSelection.clear();
 		}
 	};
@@ -1962,6 +2007,19 @@
 								<!-- Bulk move: the one action the selection bar was missing. A native select
 								     is deliberate here: it is keyboard accessible, matches the folder picker
 								     the single-chat menu uses, and does not add another popover to manage. -->
+								{#if $user?.role === 'admin' || ($user?.permissions?.chat?.import ?? true)}
+									<Tooltip content={$i18n.t('Clone')}>
+										<button
+											type="button"
+											aria-label={$i18n.t('Clone selected chats')}
+											disabled={$selectionBusy}
+											class="flex size-6 items-center justify-center rounded-md hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-900 dark:hover:text-gray-100 disabled:opacity-40"
+											on:click={() => cloneSelectedChats()}
+										>
+											<CopyIcon className="size-3.5" strokeWidth="1.7" />
+										</button>
+									</Tooltip>
+								{/if}
 								{#if $config?.features?.enable_folders && ($user?.role === 'admin' || ($user?.permissions?.features?.folders ?? true))}
 									<Tooltip content={$i18n.t('Move to folder')}>
 										<select
