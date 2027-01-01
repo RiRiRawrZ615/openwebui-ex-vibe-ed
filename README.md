@@ -20,10 +20,6 @@ ships built in and enabled by default.</p>
   <img src="docs/screenshots/openwebvibes-menu.jpg" width="420" alt="OpenWebVibes tab: engine status, per-chip toggles, memory and tool settings" />
 </p>
 
-<p align="center">
-  <img src="docs/screenshots/setup-menu.jpg" width="420" alt="Setup tab: component checker (work in progress, not functional yet)" />
-</p>
-
 ![GitHub stars](https://img.shields.io/github/stars/RiRiRawrZ615/openwebui-ex-vibe-ed?style=social)
 ![GitHub forks](https://img.shields.io/github/forks/RiRiRawrZ615/openwebui-ex-vibe-ed?style=social)
 ![GitHub repo size](https://img.shields.io/github/repo-size/RiRiRawrZ615/openwebui-ex-vibe-ed)
@@ -115,10 +111,9 @@ own log, instead of guessing.
 
 ## Known limitations
 
-> **The Setup screen is not working yet.** The Setup tab under Settings (component install and
-> machine checker) is unfinished and not functional on packaged installs. Detection and install
-> are done today through the RPM and the launcher scripts on the machine. Treat that screen as a
-> preview and do not rely on it.
+<!-- The Setup tab used to be documented here as unfinished. It is not unfinished, it is gone:
+     removed from the settings modal, so there is nothing to caveat. Detection and install are
+     done through the RPM and the launcher scripts on the machine, which is the supported path. -->
 
 - There is no in-app updater. The version check only reports the latest tag; it does not install
   or restart anything.
