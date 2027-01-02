@@ -104,6 +104,8 @@
 	import EditPencilIcon from './Sidebar/icons/EditPencil.svelte';
 	import NotesIcon from './Sidebar/icons/Notes.svelte';
 	import SearchIcon from './Sidebar/icons/Search.svelte';
+	import FolderIcon from './Sidebar/icons/Folder.svelte';
+	import FolderMoveMenu from './Sidebar/FolderMoveMenu.svelte';
 	import Sidebar from '../icons/Sidebar.svelte';
 	import WorkspaceIcon from './Sidebar/icons/Workspace.svelte';
 	import HotkeyHint from '../common/HotkeyHint.svelte';
@@ -111,6 +113,7 @@
 	import DropdownMenu from '../common/DropdownMenu.svelte';
 	import CheckIcon from '../icons/Check.svelte';
 	import ArchiveBoxIcon from '../icons/ArchiveBox.svelte';
+	import CheckBoxIcon from '../icons/CheckBox.svelte';
 	import CopyIcon from './Sidebar/icons/Copy.svelte';
 	import GarbageBinIcon from '../icons/GarbageBin.svelte';
 	import XMarkIcon from '../icons/XMark.svelte';
@@ -337,6 +340,15 @@
 	let showFolders = false;
 	let showSharedFolders = false;
 	let showChatsMenu = false;
+	// Multi-select (1.3.1): the toggle beside the Folders header flips this; Folders renders
+	// checkboxes and a bulk move/copy/delete bar while it is on. It is a store and is shared
+	// via context so ChatItem can show its own checkbox in the same mode, letting one toggle
+	// select both folders and chats instead of folders-only.
+	const folderSelectMode = writable(false);
+	// Shared select-mode flag so ChatItem shows its checkbox in the same mode as folders.
+	// Must sit AFTER the declaration above: referencing the const before this line used to
+	// throw a temporal-dead-zone ReferenceError at Sidebar init, which blanked the whole app.
+	setContext('sidebar-folder-select-mode', folderSelectMode);
 
 	let folders = {};
 	type SelectedSidebarFolder = { id: string } | null;
@@ -1664,10 +1676,36 @@
 								}
 							}}
 						>
+							<svelte:fragment slot="action">
+								<button
+									type="button"
+									class="flex items-center justify-center w-7 h-7 rounded-lg transition-colors duration-100 {$folderSelectMode
+										? 'text-sky-500'
+										: 'text-gray-300 hover:text-gray-500 dark:text-gray-600 dark:hover:text-gray-400'}"
+									aria-label={$i18n.t('Select')}
+									aria-pressed={$folderSelectMode}
+									title={$i18n.t('Select')}
+									on:click={() => {
+										const next = !$folderSelectMode;
+										folderSelectMode.set(next);
+										// Turning select mode off also clears any chat selection so a
+										// lingering chat selection bar does not outlive the mode.
+										if (!next) {
+											chatSelection.clear();
+										}
+									}}
+								>
+									<CheckBoxIcon className="size-3.5" />
+								</button>
+							</svelte:fragment>
 							<Folders
 								bind:folderRegistry
 								{folders}
 								{shiftKey}
+								selectMode={$folderSelectMode}
+								on:refreshFolders={() => {
+									initFolders();
+								}}
 								onFolderUnreadCounts={applyFolderUnreadCounts}
 								onDelete={(folderId) => {
 									let id = $selectedFolder?.id;
@@ -2021,28 +2059,19 @@
 									</Tooltip>
 								{/if}
 								{#if $config?.features?.enable_folders && ($user?.role === 'admin' || ($user?.permissions?.features?.folders ?? true))}
-									<Tooltip content={$i18n.t('Move to folder')}>
-										<select
-											aria-label={$i18n.t('Move selected chats to folder')}
-											disabled={$selectionBusy}
-											class="h-6 max-w-[6.5rem] rounded-md bg-transparent px-1 text-[0.6875rem] text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-900 dark:hover:text-gray-100 disabled:opacity-40"
-											value=""
-											on:change={(e) => {
-												const value = e.currentTarget.value;
-												e.currentTarget.value = '';
-												if (value === '__new__') {
-													// create + move is handled by the folder modal; keep simple here
-													return;
-												}
-												moveSelectedChats(value || null);
-											}}
-										>
-											<option value="" disabled>{$i18n.t('Move to…')}</option>
-											{#each $folders as folder (folder.id)}
-												<option value={folder.id}>{folder.name}</option>
-											{/each}
-										</select>
-									</Tooltip>
+									<!-- The SAME move menu the folder bulk bar uses (FolderMoveMenu),
+									     so the two selection surfaces share one menu, one look, and one
+									     behaviour. side=top inside the component makes it open upward. -->
+									<FolderMoveMenu
+										targets={$folders
+											? Object.values($folders)
+													.filter((f: any) => f && f.name)
+													.map((f: any) => ({ id: f.id, name: f.name }))
+											: []}
+										disabled={$selectionBusy}
+										label={$i18n.t('Move to folder')}
+										on:select={(e) => moveSelectedChats(e.detail)}
+									/>
 								{/if}
 								{#if $visibleControls['chat.archive']}
 									<Tooltip content={$i18n.t('Archive')}>

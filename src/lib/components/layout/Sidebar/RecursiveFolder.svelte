@@ -68,6 +68,13 @@
 	export let onItemMove = () => {};
 	export let onFolderUnreadCounts = () => {};
 
+	// Multi-select (1.3.1): when selectMode is on the row shows a checkbox and a click
+	// toggles selection instead of opening the folder. selectedIds is the live selection
+	// held by the parent; onToggleSelect(id) flips one folder in or out of it.
+	export let selectMode = false;
+	export let selectedIds = [];
+	export let onToggleSelect = (id) => {};
+
 	let folderElement;
 
 	let openPreview = false;
@@ -780,6 +787,15 @@
 					: ''}"
 				on:click|stopPropagation
 			>
+				{#if selectMode}
+					<input
+						type="checkbox"
+						class="size-3.5 shrink-0 accent-sky-500 cursor-pointer"
+						checked={selectedIds.includes(folderId)}
+						on:click|stopPropagation={() => onToggleSelect(folderId)}
+						aria-label={$i18n.t('Select {{name}}', { name: folders[folderId]?.name })}
+					/>
+				{/if}
 				<button
 					class="text-gray-600 dark:text-gray-400 transition-all p-1 hover:bg-gray-100 dark:hover:bg-gray-900 rounded-lg"
 					aria-label={open
@@ -871,6 +887,12 @@
 								onclick={(e) => {
 									openPreview = false;
 									e.stopPropagation();
+									// Multi-select: a click toggles selection instead of opening.
+									if (selectMode) {
+										e.preventDefault();
+										onToggleSelect(folderId);
+										return;
+									}
 									if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
 									e.preventDefault();
 									if (clickTimer) {
@@ -887,6 +909,10 @@
 									if (e.currentTarget !== e.target) return;
 									if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
 										e.preventDefault();
+										if (selectMode) {
+											onToggleSelect(folderId);
+											return;
+										}
 										openFolderHandler();
 									}
 								}}

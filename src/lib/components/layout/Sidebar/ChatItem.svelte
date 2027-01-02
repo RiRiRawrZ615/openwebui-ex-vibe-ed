@@ -81,7 +81,11 @@
 	>('sidebar-chat-selection');
 	const selectedChatIds = chatSelection?.ids ?? readable(new Set<string>());
 	const selectionBusy = chatSelection?.busy ?? readable(false);
-	$: selecting = $selectedChatIds.size > 0;
+	// The sidebar's shared select-mode flag (the toggle beside the Folders header). When it
+	// is on, chats show their checkbox too, so one mode selects both folders and chats.
+	const folderSelectMode =
+		getContext<Readable<boolean> | undefined>('sidebar-folder-select-mode') ?? readable(false);
+	$: selecting = $selectedChatIds.size > 0 || $folderSelectMode;
 	$: multiSelected = $selectedChatIds.has(id);
 	$: if (selecting) openPreview = false;
 
@@ -172,7 +176,7 @@
 		menuOpen ||
 		selected ||
 		multiSelected;
-	$: chatItemClass = ` w-full flex justify-between rounded-xl px-2 py-1.5 ${
+	$: chatItemClass = ` w-full flex items-center justify-between rounded-xl px-2 py-1.5 ${
 		id === $chatId || confirmEdit
 			? ($settings?.highContrastMode ?? false)
 				? 'bg-black/[0.035] dark:bg-white/[0.06] selected'
@@ -706,19 +710,17 @@
 	{:else}
 		<div id="sidebar-chat-item" class={chatItemClass}>
 			{#if selecting}
-				<button
-					type="button"
-					role="checkbox"
-					aria-checked={multiSelected}
+				<!-- Drawn exactly like the folder checkbox (a native accent-sky-500 input) so the
+				     two selection surfaces are readable and identical; the old custom gray button
+				     was nearly invisible on the dark sidebar. -->
+				<input
+					type="checkbox"
+					class="mr-2 size-3.5 shrink-0 accent-sky-500 cursor-pointer disabled:opacity-40"
+					checked={multiSelected}
 					disabled={readonly || $selectionBusy}
-					aria-label={$i18n.t('Select {{name}}', { name: title })}
-					class="mr-2 flex size-3.5 shrink-0 self-center items-center justify-center rounded border disabled:opacity-40 {multiSelected
-						? 'border-gray-900 bg-gray-900 text-white dark:border-gray-200 dark:bg-gray-200 dark:text-gray-900'
-						: 'border-gray-300 dark:border-gray-600'}"
 					on:click|stopPropagation={(event) => chatSelection?.select(id, event.shiftKey)}
-				>
-					{#if multiSelected}<CheckIcon className="size-2.5" strokeWidth="2" />{/if}
-				</button>
+					aria-label={$i18n.t('Select {{name}}', { name: title })}
+				/>
 			{/if}
 			{#if ownerUserId || participants.length > 1}
 				<div class="flex items-center self-center shrink-0 mr-2">
