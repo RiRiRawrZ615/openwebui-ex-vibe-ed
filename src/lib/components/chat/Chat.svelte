@@ -3661,7 +3661,20 @@
 		// stop, or events from a turn that completed on another device, must not extend
 		// finished content or re-run render work on it. Without this, stop only stopped
 		// the engine and the client kept playing out what it had already received.
-		if (message?.done) return;
+		//
+		// The guard exempts finalizing events. `done` is set on the response.completed /
+		// .done event itself, and that same event carries the authoritative full output;
+		// dropping it because a prior event already flipped `done` is what left the live
+		// view frozen mid-reasoning while the DB kept the whole text (the cut-off that
+		// needed a browser refresh). A finalizing event completes or corrects the message,
+		// it does not "grow" it past the stop, so letting it through cannot resurrect a
+		// cancelled turn. Plain deltas after `done` are still dropped, which is the
+		// original stop-authority intent.
+		const isFinalizing =
+			data?.type === 'response.completed' ||
+			data?.type === 'response.incomplete' ||
+			(typeof data?.type === 'string' && data.type.endsWith('.done'));
+		if (message?.done && !isFinalizing) return;
 		message.output = applyResponseStreamEvent(message.output ?? [], data);
 
 		if (data?.type === 'response.output_text.delta') {
@@ -3717,15 +3730,30 @@
 
 	// Stream smoothing infrastructure (see streamSmoother.ts). One smoother per streaming
 	// message, driven by a single interval that also acts as the watchdog: it pumps every
-	// live smoother and drops ones that are done and fully drained. localStorage
-	// owvNoSmoothing=1 disables smoothing entirely (direct append), the kill switch.
+	// live smoother and drops ones that are done and fully drained.
+	//
+	// SMOOTHING IS OPT-IN (2027-01-01). The smoother is a reveal buffer: it decouples what the
+	// engine sent from what the screen shows, so the screen is always a delayed copy of engine
+	// state. That copy is the backpressure: the engine finishes the turn while the frontend is
+	// still draining a buffer, and on interrupt the copy desyncs from the engine entirely (the
+	// cut-off). The smoothness a chat UI actually wants does not come from pacing a delayed
+	// copy, it comes from not re-rendering unchanged items, which mergeOutputPreservingIdentity
+	// and the throttled stats already do. So the default is now direct append at engine rate:
+	// the screen tracks the engine token-for-token, there is no backlog to drain, and an
+	// interrupt cannot desync a copy because there is no copy. Set localStorage owvSmoothing=1
+	// to opt back into the reveal smoother (the old owvNoSmoothing=1 opt-out is honoured too,
+	// so a stale kill-switch setting still means direct append).
 	const streamSmoothers = new Map<string, ReturnType<typeof createStreamSmoother>>();
 	let streamPumpTimer: ReturnType<typeof setInterval> | null = null;
 	const ensureStreamSmoother = (messageId: string, onFlush: (chunk: string) => void) => {
 		const existing = streamSmoothers.get(messageId);
 		if (existing) return existing;
-		if (typeof localStorage !== 'undefined' && localStorage.getItem('owvNoSmoothing') === '1') {
-			return null;
+		if (typeof localStorage !== 'undefined') {
+			const optIn = localStorage.getItem('owvSmoothing') === '1';
+			const explicitOut = localStorage.getItem('owvNoSmoothing') === '1';
+			if (!optIn || explicitOut) {
+				return null;
+			}
 		}
 		const smoother = createStreamSmoother(onFlush);
 		streamSmoothers.set(messageId, smoother);
@@ -3754,10 +3782,32 @@
 	});
 
 	const chatCompletionEventHandler = async (data, message, chatId, shared = false) => {
-		// Stop authority: see responseCompletionEventHandler. A done message is final;
-		// late events for it are dropped instead of extending it.
-		if (message?.done) return;
+		// Destructure BEFORE the stop-authority check: `done` is a const here, so reading
+		// it above its declaration is a temporal-dead-zone ReferenceError that threw on
+		// every chat:completion event and left the turn's done flag never set (the stop
+		// button only resolved after a page reload re-fetched the finished state).
 		const { id, done, choices, content, output, sources, selected_model_id, error, usage } = data;
+
+		// A chat:completion payload can carry a full Responses stream event (the backend
+		// routes continuing-turn reasoning/output deltas through this channel). This handler
+		// only knows the legacy choices/content shape, so a response.*.delta landing here
+		// used to be dropped on the floor: reasoning froze mid-thought while the DB kept the
+		// whole text, and only a refresh (which re-read the DB) fixed it. applyResponseStreamEvent
+		// is the only thing that understands those events, so route them there.
+		if (typeof data?.type === 'string' && data.type.startsWith('response.')) {
+			responseCompletionEventHandler(data, message);
+			return;
+		}
+
+		// Stop authority: see responseCompletionEventHandler. A done message is final;
+		// late events for it are dropped instead of extending it. The exemption mirrors
+		// responseCompletionEventHandler: an event carrying the authoritative final output
+		// (or an explicit done/error/usage finalize) must still land after `done` flipped,
+		// or the live view freezes mid-reasoning while the DB keeps the whole text.
+		const isFinalizing =
+			(done === true || error || usage) &&
+			(typeof data?.type !== 'string' || !data.type.endsWith('.delta'));
+		if (message?.done && !isFinalizing) return;
 
 		if (error) {
 			if (shared) message.error = error;

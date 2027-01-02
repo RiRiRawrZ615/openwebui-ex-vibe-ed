@@ -15,11 +15,26 @@ from a test pass over the real app are bundled in.
 
 ### Fixed
 
-- **Thinking no longer disappears in tool-heavy turns.** Reasoning items were being saved after
-  dozens of `function_call` items, so the frontend rendered the message with the thinking buried
-  far down or not at all. The save path now preserves the natural think-act-act order and hoists
-  reasoning to the top only when it strands after every other item, the genuine lost-thinking
-  case. Placement is logged so a future report can be traced to capture versus overwrite.
+- **Thinking no longer disappears in tool-heavy turns, and reasoning is no longer rewritten in
+  the middleware.** Reasoning items are stored in the order the model produced them; the earlier
+  save-path reorder and the delimiter-tag stripping are gone, and the delta route is now always
+  `response:completion` (a continuing-turn delta used to ride `chat:completion`, where the handler
+  had no delta branch and dropped it). The frontend delegates any `response.*` payload arriving on
+  `chat:completion` to the response handler, so a delta is never silently discarded.
+- **A think-tag typed in prose no longer ends the reasoning.** The strata parser now treats the
+  dedicated `</think>` token id as the only real end of thinking (port of upstream #10440 /
+  #12756), so a model that writes the tag in its own prose keeps thinking instead of being cut. The
+  long no-punctuation loop detector (#10001) is folded into the loop check as well.
+- **DeepSeek-style providers accept tool-call turns again.** When the reasoning format is
+  `reasoning_content`, a tool-call turn without reasoning is sent with an empty
+  `reasoning_content` (upstream #33950).
+- **Reasoning details no longer resend the whole reply per chunk.** Reasoning chunks with
+  details stream like plain reasoning text (upstream #33698).
+- **The stop button resolves on its own.** A temporal-dead-zone error in the completion handler
+  threw on every completion event before it could mark the turn done, so the live view never
+  learned the turn ended and only a page reload revealed it. The handler now destructures before
+  it checks, and the re-render probe catches a reasoning block growing in place instead of only a
+  new block appearing.
 - **The thinking-display setting applies.** The OpenWebVibes dropdown offered `expanded` and
   `hidden`, values the renderer never reads, so picking them changed nothing. It now offers the
   real modes (`collapsed`, `expand`, `list`), and `expand` seeds the open-state map so expanded

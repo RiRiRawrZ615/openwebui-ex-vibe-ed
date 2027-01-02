@@ -98,11 +98,12 @@
 	});
 </script>
 
-{#each displayItems as displayItem (displayItem.id)}
+{#each displayItems as displayItem, displayIndex (displayItem.id)}
+	{@const prevIsMessage = displayIndex > 0 && displayItems[displayIndex - 1]?.type === 'message'}
 	{#if displayItem.type === 'message'}
 		{#if renderMarkdown}
 			<div
-				class="markdown-prose rounded-3xl bg-gray-200 dark:bg-gray-900 px-3 py-2"
+				class="markdown-prose rounded-3xl bg-gray-200 dark:bg-gray-900 px-3 py-2 {prevIsMessage ? 'mt-2' : ''}"
 				use:commentSurface={{
 					resource_type: 'chat',
 					resource_id: chatId,
@@ -138,7 +139,7 @@
 			</div>
 		{:else}
 			<div
-				class="whitespace-pre-wrap text-[0.9375rem] rounded-3xl bg-gray-200 dark:bg-gray-900 px-3 py-2"
+				class="whitespace-pre-wrap text-[0.9375rem] rounded-3xl bg-gray-200 dark:bg-gray-900 px-3 py-2 {prevIsMessage ? 'mt-2' : ''}"
 				use:commentSurface={{
 					resource_type: 'chat',
 					resource_id: chatId,

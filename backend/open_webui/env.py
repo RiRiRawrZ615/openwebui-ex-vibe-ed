@@ -1124,24 +1124,23 @@ else:
         CHAT_RESPONSE_STREAM_DELTA_CHUNK_SIZE = 1
 
 
-# Maximum tool-call iterations per chat response. Set to -1 for unlimited.
-# The old CHAT_RESPONSE_MAX_TOOL_CALL_RETRIES name is accepted as a fallback.
+# Maximum tool-call iterations per chat response. The default is unlimited: the
+# context window and the runaway-token accounting are the real bounds, so a naive
+# per-turn cap only ever got in the way of a deep agentic turn. Set the env var to
+# a positive integer to put a finite cap back; -1 (or any value <= 0, or an empty
+# or unparseable value) means unlimited. The old CHAT_RESPONSE_MAX_TOOL_CALL_RETRIES
+# name is accepted as a fallback.
 CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = os.getenv(
     'CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS',
-    os.getenv('CHAT_RESPONSE_MAX_TOOL_CALL_RETRIES', '1024'),
+    os.getenv('CHAT_RESPONSE_MAX_TOOL_CALL_RETRIES', '-1'),
 )
 
-if CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS == '':
-    CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = 1024
-else:
-    try:
-        CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = int(CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS)
-    except Exception:
-        CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = 1024
-
-# -1 means unlimited (no cap).
-if CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS == -1:
-    CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = None
+try:
+    _max_tool_call_iterations = int(CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS)
+except Exception:
+    _max_tool_call_iterations = -1
+# Unlimited: None makes the middleware's `is None` check skip the cap entirely.
+CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = None if _max_tool_call_iterations <= 0 else _max_tool_call_iterations
 
 
 # WARNING: Experimental. Only enable if your upstream Responses API endpoint

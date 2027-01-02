@@ -156,6 +156,32 @@
 
 	let messageSource = history.messages[messageId];
 	let message: MessageType = structuredClone(messageSource);
+
+	// Cheap per-item text signature for the in-place-growth probe below. Reads each output
+	// item's id plus the combined text length of its content/summary parts; never re-joins the
+	// content, so it stays O(items) rather than O(chars). Two outputs with the same item ids and
+	// the same per-item text lengths render identically; any reasoning block growing in place
+	// changes a length and therefore the signature, which is exactly what the length-only probe
+	// used to miss.
+	const outputSignature = (output?: OutputItem[] | null): string => {
+		if (!output || !output.length) return '';
+		let sig = '';
+		for (const item of output) {
+			if (!item || typeof item !== 'object') continue;
+			let n = 0;
+			for (const parts of [item.content, (item as { summary?: unknown }).summary]) {
+				if (Array.isArray(parts)) {
+					for (const p of parts) {
+						const t = (p as { text?: unknown })?.text;
+						if (typeof t === 'string') n += t.length;
+					}
+				}
+			}
+			sig += `${item.id ?? ''}:${n};`;
+		}
+		return sig;
+	};
+
 	$: if (history.messages) {
 		const source = history.messages[messageId];
 		if (source) {
@@ -180,7 +206,7 @@
 				// events swap those fields.
 				message.content !== source.content ||
 				message.done !== source.done ||
-				(message.output?.length ?? 0) !== (source.output?.length ?? 0) ||
+				outputSignature(message.output) !== outputSignature(source.output) ||
 				(message.sources?.length ?? 0) !== (source.sources?.length ?? 0) ||
 				(message.statusHistory?.length ?? 0) !== (source.statusHistory?.length ?? 0) ||
 				(message.files?.length ?? 0) !== (source.files?.length ?? 0) ||

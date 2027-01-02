@@ -663,7 +663,7 @@
 				'max_tokens',
 				$i18n.t('settings.personal.general.parameters.maxTokens.label'),
 				-2,
-				131072,
+				1048576,
 				1,
 				1,
 				undefined

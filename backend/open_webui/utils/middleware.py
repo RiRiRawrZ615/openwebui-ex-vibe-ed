@@ -4396,7 +4396,7 @@ def update_assistant_message_from_stream(assistant_message, raw) -> bool:
             content = delta.get('content')
             reasoning_content = delta.get('reasoning_content') or delta.get('reasoning') or delta.get('thinking')
 
-            if reasoning_content:
+            if reasoning_content and reasoning_content.strip():
                 output = assistant_message.setdefault('output', [])
                 if not output or output[-1].get('type') != 'reasoning':
                     output.append(
@@ -4404,8 +4404,6 @@ def update_assistant_message_from_stream(assistant_message, raw) -> bool:
                             'type': 'reasoning',
                             'id': output_id('r'),
                             'status': 'in_progress',
-                            'start_tag': '<think>',
-                            'end_tag': '</think>',
                             'attributes': {'type': 'reasoning_content'},
                             'content': [],
                             'summary': None,
@@ -4932,8 +4930,6 @@ async def non_streaming_chat_response_handler(response, ctx):
                                 'type': 'reasoning',
                                 'id': output_id('r'),
                                 'status': 'completed',
-                                'start_tag': '<think>',
-                                'end_tag': '</think>',
                                 'attributes': {'type': 'reasoning_content'},
                                 'content': (
                                     [{'type': 'output_text', 'text': reasoning_content}] if reasoning_content else []
@@ -5649,7 +5645,10 @@ async def streaming_chat_response_handler(response, ctx):
                             # client applies them the same way in both modes. 2026-12-12.
                             await event_emitter(
                                 {
-                                    'type': 'chat:completion' if continuing else 'response:completion',
+                                    # Deltas always ride response:completion (as stock does).
+                                    # The fork sent them on chat:completion for continuing turns,
+                                    # whose handler has no delta branch, so they were dropped.
+                                    'type': 'response:completion',
                                     'data': last_delta_data,
                                 }
                             )
@@ -5712,8 +5711,12 @@ async def streaming_chat_response_handler(response, ctx):
                         await flush_pending_delta_data()
                         await event_emitter(
                             {
+                                # stock shape: chat:completion (continuing) expects {'output': [...]};
+                                # the fork sent the raw response event, which the handler cannot read.
                                 'type': 'chat:completion' if continuing else 'response:completion',
-                                'data': get_response_completion_event_data(response_data),
+                                'data': {'output': full_output()}
+                                if continuing
+                                else get_response_completion_event_data(response_data),
                             }
                         )
                         stream_size = 0
@@ -6178,8 +6181,6 @@ async def streaming_chat_response_handler(response, ctx):
                                                     'type': 'reasoning',
                                                     'id': output_id('r'),
                                                     'status': 'in_progress',
-                                                    'start_tag': '<think>',
-                                                    'end_tag': '</think>',
                                                     'attributes': {'type': 'reasoning_content'},
                                                     'content': [],
                                                     'summary': None,
@@ -6192,10 +6193,6 @@ async def streaming_chat_response_handler(response, ctx):
                                                     output.insert(message_index, reasoning_item)
                                                 else:
                                                     output.append(reasoning_item)
-                                                # EX-REASONING-DIAG: a reasoning item was created from a
-                                                # reasoning_content delta during streaming.
-                                                log.info('EX-REASONING-DIAG created reasoning item chat=%s msg=%s',
-                                                         metadata.get('chat_id'), metadata.get('message_id'))
                                                 await emit_response_completion_event(
                                                     {
                                                         'type': 'response.output_item.added',
@@ -6238,11 +6235,8 @@ async def streaming_chat_response_handler(response, ctx):
                                                 reasoning_item.setdefault('reasoning_details', []),
                                                 reasoning_detail_items,
                                             )
-                                            await flush_pending_delta_data()
-                                            await event_emitter(
-                                                {'type': 'chat:completion', 'data': {'output': full_output()}}
-                                            )
-                                            stream_size = 0
+                                            # upstream #33698: was resending the whole reply (and flushing pending
+                                            # deltas) on every reasoning chunk; details are still saved and replayed.
                                             data = None
 
                                     if value:
@@ -7754,33 +7748,6 @@ async def streaming_chat_response_handler(response, ctx):
                         item['status'] = 'completed'
 
                 current_output = full_output()
-                # REASONING PLACEMENT: the natural pipeline already interleaves thinking with the
-                # actions it precedes (reasoning, tool, tool, reasoning, ...), and the frontend
-                # renders items in stored order. An earlier fix hoisted EVERY reasoning item to the
-                # very top, which made thinking visible but collapsed that interleaving into one
-                # pile above all the outputs. Keep the natural order, and only fall back to hoisting
-                # when reasoning would otherwise land after every other item (the genuine "lost
-                # thinking" case, where a late reasoning block trails the whole turn).
-                if current_output:
-                    _is_reasoning = [isinstance(it, dict) and it.get('type') == 'reasoning' for it in current_output]
-                    _reasoning_idx = [i for i, r in enumerate(_is_reasoning) if r]
-                    if _reasoning_idx and _reasoning_idx == list(range(len(current_output) - len(_reasoning_idx), len(current_output))):
-                        # reasoning occupies only the trailing positions -> hoist to the front
-                        _reasoning = [it for it in current_output if isinstance(it, dict) and it.get('type') == 'reasoning']
-                        _rest = [it for it in current_output if not (isinstance(it, dict) and it.get('type') == 'reasoning')]
-                        current_output = _reasoning + _rest
-                # EX-REASONING-DIAG: report at the final save whether the turn's output carries a
-                # reasoning item, so a lost-thinking report can be traced to streaming capture vs a
-                # later overwrite. Remove once the lost-thinking bug is fixed and verified.
-                try:
-                    _diag_types = [it.get('type') for it in current_output if isinstance(it, dict)]
-                    _diag_has_reasoning = 'reasoning' in _diag_types
-                    log.info(
-                        'EX-REASONING-DIAG save chat=%s msg=%s has_reasoning=%s items=%s',
-                        chat_id, metadata.get('message_id'), _diag_has_reasoning, _diag_types[:12],
-                    )
-                except Exception:
-                    pass
                 title = await Chats.get_chat_title_by_id(metadata['chat_id']) if save_to_chat else ''
                 # ROLL THE ROUND INTO THE TURN TOTAL.
                 # current_usage is rebound per provider call, so the bare usage stayed None and the
